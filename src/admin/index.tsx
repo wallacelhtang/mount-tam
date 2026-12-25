@@ -4,6 +4,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { checkMemberHealth, partitionByHealth, type HealthReport } from '../health'
 import type { Member } from '../members'
 import { GitHubError, authorizeUrl, exchangeCode, getViewer, listHealthRuns, startHealthRun, type WorkflowRun } from './github'
+import { breakdown, rangeStart, totals, type Row, type Totals } from '../analytics/queries'
 import { registerAnalytics } from './analytics'
 import { registerContent } from './content'
 import { registerManage } from './manage'
@@ -156,6 +157,22 @@ export function createAdmin(data: AdminData) {
       if (out) return out
       console.error('admin: could not list health runs', error)
     }
+    // A summary of the ring's own pages; the dashboard still opens when the database is missing or failing.
+    let traffic: { day: Totals; week: Totals; top?: Row } | undefined
+    if (c.env.DB) {
+      try {
+        const week = { scope: { type: 'site' as const }, since: rangeStart('7d') }
+        const [day, seven, top] = await Promise.all([
+          totals(c.env.DB, { scope: { type: 'site' }, since: rangeStart('24h') }),
+          totals(c.env.DB, week),
+          breakdown(c.env.DB, { scope: { type: 'members' }, since: week.since }, 'member', 1),
+        ])
+        traffic = { day, week: seven, top: top[0] }
+      } catch (error) {
+        console.error('admin: analytics summary failed', error)
+      }
+    }
+    const count = (n: number, word: string) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`
     return c.html(
       <Layout title="Overview" session={session} current="overview">
         <div class="cards">
@@ -180,6 +197,29 @@ export function createAdmin(data: AdminData) {
             <span class="sub">people</span>
           </div>
         </div>
+        {traffic && (
+          <>
+            <h2>Visitors to mount-tam.com</h2>
+            <div class="cards">
+              <a class="card" href="/admin/analytics?range=24h">
+                <span class="label">Last 24 hours</span>
+                <b>{traffic.day.visitors.toLocaleString('en-US')}</b>
+                <span class="sub">{count(traffic.day.views, 'page view')}</span>
+              </a>
+              <a class="card" href="/admin/analytics">
+                <span class="label">Last 7 days</span>
+                <b>{traffic.week.visitors.toLocaleString('en-US')}</b>
+                <span class="sub">{count(traffic.week.views, 'page view')}</span>
+              </a>
+              <a class="card" href={traffic.top ? `/admin/analytics?scope=${traffic.top.label}` : '/admin/analytics?tab=ring'}>
+                <span class="label">Busiest member site, 7 days</span>
+                <b class="small">{traffic.top ? (listed.find((m) => m.slug === traffic.top?.label)?.name ?? traffic.top.label) : 'None yet'}</b>
+                <span class="sub">{traffic.top ? count(traffic.top.views, 'widget view') : 'No widget views recorded'}</span>
+              </a>
+            </div>
+            <p><a href="/admin/analytics">See all analytics</a></p>
+          </>
+        )}
       </Layout>,
     )
   })
