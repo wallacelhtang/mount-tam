@@ -105,6 +105,8 @@
     if (links.length === 3) Array.prototype.forEach.call(links, function (a, i) {
       a.setAttribute('aria-label', acts[i][0])
       a.addEventListener('click', function (e) { e.preventDefault(); acts[i][1](); go(3, true) })
+      // They act as buttons here, so Space works as well as Enter.
+      a.addEventListener('keydown', function (e) { if (e.key === ' ') { e.preventDefault(); a.click() } })
     })
   }
   // Touch screens: keep the page scrolled by the map's margin so the map stays under the phone's bars.
