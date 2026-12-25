@@ -45,7 +45,6 @@ export function EmbedPage(props: {
     `.links{display:flex;justify-content:center;gap:12px}`,
     `a{color:${colors.links};text-decoration:none;padding:1px 3px;border-radius:3px;white-space:nowrap;transition:color .15s,background .15s}`,
     `a:hover,a:focus-visible{color:${colors.on_links};background:${colors.links}}`,
-    `a:focus{outline:none}`,
     `a:focus-visible{outline:2px solid ${colors.links};outline-offset:2px}`,
     `a::before{content:"["}`,
     `a::after{content:"]"}`,
