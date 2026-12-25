@@ -25,7 +25,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 [hidden]{display:none!important}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 :focus-visible{outline:2px solid var(--blue);outline-offset:2px}
-.mono{font-family:var(--mono);font-size:.72rem;font-weight:500;letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
+.mono{font-family:var(--mono);font-size:.72rem;font-weight:500;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);font-variant-numeric:slashed-zero}
 .mono b{color:var(--fg);font-weight:600}
 .big{font-weight:1000;letter-spacing:-.03em;line-height:.84;text-transform:uppercase;color:var(--fg)}
 .out{color:var(--paper);-webkit-text-stroke:5px var(--blue);paint-order:stroke fill;text-shadow:0 3px 0 rgba(28,56,41,.16)}
