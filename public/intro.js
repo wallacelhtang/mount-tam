@@ -118,7 +118,9 @@
   }
 
   Array.prototype.forEach.call(document.querySelectorAll('#map .pin'), function (p, i) { p.style.setProperty('--i', i) })
-  document.body.insertBefore(intro, document.body.firstChild)
+  // Inside the map's wrapper, so on touch screens it is as tall as the map (see .edge in app.css).
+  var ground = document.querySelector('.ground') || document.body
+  ground.insertBefore(intro, ground.firstChild)
   addEventListener('keydown', skip, true)
   addEventListener('pointerdown', skip, true)
   addEventListener('wheel', skip, true)
