@@ -189,6 +189,9 @@ body[data-p="0"] .widget,body[data-p="1"] #about>*,body[data-p="2"] #members>*,b
   .row .from{font-size:.7rem}
   body[data-p="0"] :is(#terrain,#map){transform:translate(-38%,0) scale(.8)}
   body[data-p="2"] :is(#terrain,#map){transform:translate(-38%,-18%) scale(.8)}
+  /* Members shifts the map up past the relief's lower edge on tall phones: fog rises over that edge. */
+  .map-scrim::after{content:'';position:absolute;inset:0;opacity:0;transition:opacity .8s;--f:calc(var(--over,0px) + 9vh);background:linear-gradient(to top,var(--bg) var(--f),rgb(237 229 213 / .82) calc(var(--f) + 2rem),rgb(237 229 213 / .5) calc(var(--f) + 4.5rem),rgb(237 229 213 / .2) calc(var(--f) + 7rem),transparent calc(var(--f) + 10rem))}
+  body[data-p="2"] .map-scrim::after{opacity:1}
   .lab,.place{display:none}
   .ctl .who{flex-basis:100%;order:-1}
   .ctl .btn{flex:1;text-align:center;padding:.55rem .4rem}

@@ -79,8 +79,6 @@ const Map = ({ members }: { members: Member[] }) => {
     <>
       <svg id="terrain" viewBox={viewBox} preserveAspectRatio="xMidYMid slice" aria-hidden="true">
         <image href="/relief.jpg" x={map.image.x} y={map.image.y} width={map.image.w} height={map.image.h} preserveAspectRatio="none" />
-        {/* Mirrored below the relief: on tall phones the Members view shifts the map up past its lower edge. */}
-        <image href="/relief.jpg" x={map.image.x} y={map.image.y} width={map.image.w} height={map.image.h} preserveAspectRatio="none" transform={`translate(0 ${2 * (map.image.y + map.image.h)}) scale(1 -1)`} />
       </svg>
       <div class="map-scrim" aria-hidden="true"></div>
       <svg id="map" viewBox={viewBox} preserveAspectRatio="xMidYMid slice" aria-hidden="true">
