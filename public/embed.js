@@ -183,7 +183,7 @@ a:focus-visible{outline:2px solid currentColor;outline-offset:2px}
   // Tells the ring this page was viewed, so the ring can show its owner where visitors come from.
   // Nothing is stored in the visitor's browser. Sent once per page, for the first widget on it.
   function report(slug) {
-    if (navigator.webdriver) return;
+    if (navigator.webdriver || location.origin === BASE) return; // the ring's own pages have their own tracker
     let referrer = '';
     let zone = '';
     try {
