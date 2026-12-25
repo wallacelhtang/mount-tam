@@ -25,6 +25,7 @@ import {
   type Row,
   type Scope,
   type TimelineEvent,
+  type VisitorPage,
 } from '../analytics/queries'
 import { DEFAULT_DAILY_EVENT_LIMIT } from '../analytics/store'
 import type { Member } from '../members'
@@ -77,17 +78,21 @@ function duration(ms: number | null): string {
 }
 
 /** Dots on a world map, sized by visitors. Longitude and latitude are plotted directly (equirectangular). */
-const WorldMap = ({ spots }: { spots: Place[] }) => {
+const WorldMap = ({ spots, link }: { spots: Place[]; link?: (place: Place) => string | undefined }) => {
   const most = Math.max(1, ...spots.map((p) => p.visitors))
   return (
     <figure class="map">
       <svg viewBox="0 0 1000 420" role="img" aria-label={`World map with ${spots.length} visitor locations`}>
         <image href="/world.svg" x="0" y="0" width="1000" height="500" />
-        {spots.map((p) => (
-          <circle cx={(((p.lon + 180) / 360) * 1000).toFixed(1)} cy={(((90 - p.lat) / 180) * 500).toFixed(1)} r={(3 + 9 * Math.sqrt(p.visitors / most)).toFixed(1)}>
-            <title>{`${[p.city, p.country].filter(Boolean).join(', ') || 'Unknown place'}: ${number(p.visitors)} ${p.visitors === 1 ? 'visitor' : 'visitors'}`}</title>
-          </circle>
-        ))}
+        {spots.map((p) => {
+          const dot = (
+            <circle cx={(((p.lon + 180) / 360) * 1000).toFixed(1)} cy={(((90 - p.lat) / 180) * 500).toFixed(1)} r={(3 + 9 * Math.sqrt(p.visitors / most)).toFixed(1)}>
+              <title>{`${[p.city, p.country].filter(Boolean).join(', ') || 'Unknown place'}: ${number(p.visitors)} ${p.visitors === 1 ? 'visitor' : 'visitors'}`}</title>
+            </circle>
+          )
+          const to = link?.(p)
+          return to ? <a href={to}>{dot}</a> : dot
+        })}
       </svg>
       {!spots.length && <figcaption class="muted">No located visitors in this period.</figcaption>}
     </figure>
@@ -184,6 +189,19 @@ const TagLinkMaker = () => (
     <script dangerouslySetInnerHTML={{ __html: TAG_SCRIPT }} />
   </form>
 )
+
+const DAY = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
+const CLOCK = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit', second: '2-digit' })
+
+/** Splits a newest-first timeline into Pacific days, keeping the order. */
+function byDay(events: TimelineEvent[]): [string, TimelineEvent[]][] {
+  const days = new Map<string, TimelineEvent[]>()
+  for (const e of events) {
+    const day = DAY.format(e.ts)
+    days.set(day, [...(days.get(day) ?? []), e])
+  }
+  return [...days]
+}
 
 function describe(e: TimelineEvent, names: Map<string, string>): string {
   const member = (slug: string | null) => (slug ? (names.get(slug) ?? slug) : 'the ring')
@@ -367,34 +385,42 @@ export function registerAnalytics(admin: Hono<any>, { members }: { members: Memb
           </>
         )
       } else {
-        const rows = await visitorRows(db, filter, view.q)
+        const [rows, spots] = await Promise.all([visitorRows(db, filter, view.q), places(db, filter)])
         body = (
           <>
+            <section class="panel">
+              <h2>Where visitors are</h2>
+              <WorldMap spots={spots} link={(p) => (p.city ? href(view, { q: p.city }) : undefined)} />
+              <p class="muted">One dot per city. Click a dot to list the visitors from there.</p>
+            </section>
             <form class="search" method="get" action="/admin/analytics">
               <input type="hidden" name="tab" value="visitors" />
               <input type="hidden" name="range" value={view.range} />
               <input type="hidden" name="scope" value={scopeValue(view.scope)} />
-              <input name="q" value={view.q} placeholder="City, country, IP address or label" aria-label="Search visitors" />
+              <input name="q" value={view.q} placeholder="IP address, label, city, country, referrer, page or member" aria-label="Search visitors" />
               <button class="button small" type="submit">Search</button>
             </form>
             <div class="scroll">
               <table>
-                <thead><tr><th>Visitor</th><th>Place</th><th>Device</th><th>Events</th><th>Last seen</th></tr></thead>
+                <thead><tr><th>Visitor</th><th>Place</th><th>Device</th><th>Visits</th><th>Views</th><th>First seen</th><th>Last seen</th></tr></thead>
                 <tbody>
                   {rows.map((v) => (
                     <tr>
                       <td><a href={`/admin/analytics/visitors/${v.id}`}><b>{v.label ?? v.ip ?? v.id}</b></a>{v.label && <span class="slug">{v.ip}</span>}</td>
                       <td>{[v.city, v.country].filter(Boolean).join(', ') || 'Unknown'}</td>
                       <td>{[v.device, v.browser, v.os].filter(Boolean).join(' · ')}</td>
+                      <td>{number(v.visits)}</td>
                       <td>{number(v.events)}</td>
+                      <td>{when(iso(v.first_ts))}</td>
                       <td>{when(iso(v.last_ts))}</td>
                     </tr>
                   ))}
-                  {!rows.length && <tr><td colspan={5} class="muted">No visitors match.</td></tr>}
+                  {!rows.length && <tr><td colspan={7} class="muted">No visitors match.</td></tr>}
                 </tbody>
               </table>
             </div>
-            {rows.length === 100 && <p class="muted">Showing the 100 most recent.</p>}
+            {view.q && <p><a href={href(view, { q: '' })}>Clear search</a></p>}
+            {rows.length === 200 && <p class="muted">Showing the 200 most recent.</p>}
           </>
         )
       }
@@ -441,8 +467,10 @@ export function registerAnalytics(admin: Hono<any>, { members }: { members: Memb
     if (!db) return off(c)
     const session = c.get('session')
     let found: Awaited<ReturnType<typeof visitorDetail>>
+    let pages: VisitorPage[] = []
     try {
       found = await visitorDetail(db, c.req.param('id'))
+      if (found) pages = await visitorPages(db, found.visitor.id)
     } catch (error) {
       return unreachable(c, error)
     }
@@ -455,12 +483,18 @@ export function registerAnalytics(admin: Hono<any>, { members }: { members: Memb
       <Layout title={v.label ?? 'Visitor'} session={session} current="analytics">
         <p><a href="/admin/analytics?tab=visitors">Back to visitors</a></p>
         {c.req.query('done') && <Notice kind="ok">Label saved.</Notice>}
-        <div class="cards">
-          <div class="card"><span class="label">IP address</span><b class="small">{v.ip ?? 'Unknown'}</b><span class="sub">id {v.id}</span></div>
-          <div class="card"><span class="label">Place</span><b class="small">{[v.city, v.region, v.country].filter(Boolean).join(', ') || 'Unknown'}</b><span class="sub">{v.tz ?? ''}</span></div>
-          <div class="card"><span class="label">Device</span><b class="small">{[v.device, v.browser, v.os].filter(Boolean).join(' · ') || 'Unknown'}</b><span class="sub">{[v.width ? `${v.width} px wide` : '', v.lang].filter(Boolean).join(' · ')}</span></div>
-          <div class="card"><span class="label">First seen</span><b class="small">{when(iso(v.first_ts))}</b><span class="sub">last {when(iso(v.last_ts))}</span></div>
-        </div>
+        <dl class="facts">
+          <div><dt>IP address</dt><dd>{v.ip ?? 'Unknown'}</dd></div>
+          <div><dt>Place</dt><dd>{[v.city, v.region, v.country].filter(Boolean).join(', ') || 'Unknown'}</dd></div>
+          <div><dt>Device</dt><dd>{[v.device, v.browser, v.os].filter(Boolean).join(' · ') || 'Unknown'}</dd></div>
+          <div><dt>Screen width</dt><dd>{v.width ? `${v.width} px` : 'Unknown'}</dd></div>
+          <div><dt>Language</dt><dd>{v.lang ?? 'Unknown'}</dd></div>
+          <div><dt>Time zone</dt><dd>{v.tz ?? 'Unknown'}</dd></div>
+          <div><dt>First seen</dt><dd>{when(iso(v.first_ts))}</dd></div>
+          <div><dt>Last seen</dt><dd>{when(iso(v.last_ts))}</dd></div>
+          <div><dt>Page views</dt><dd>{number(pages.reduce((sum, p) => sum + p.views, 0))}</dd></div>
+          <div><dt>Visitor id</dt><dd>{v.id}</dd></div>
+        </dl>
         {v.ip && (
           <form class="panel" method="post" action="/admin/analytics/label">
             <input type="hidden" name="csrf" value={session.csrf} />
@@ -471,17 +505,38 @@ export function registerAnalytics(admin: Hono<any>, { members }: { members: Memb
           </form>
         )}
         <section class="panel"><h2>Location</h2><WorldMap spots={spot} /></section>
-        <h2>Timeline</h2>
-        <ol class="runs timeline">
-          {events.map((e) => (
-            <li>
-              <span class="mono">{when(iso(e.ts))}</span>
-              <span>{describe(e, names)}</span>
-              {(e.ref_host || e.tag) && <span class="muted">{[e.ref_host && `from ${e.ref_host}`, e.tag && `tag ${e.tag}`].filter(Boolean).join(' · ')}</span>}
-            </li>
-          ))}
-          {!events.length && <li class="muted">No events kept for this visitor.</li>}
-        </ol>
+        <h2>Pages they opened</h2>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>Page</th><th>Views</th><th>Time</th></tr></thead>
+            <tbody>
+              {pages.map((p) => (
+                <tr>
+                  <td><b>{p.member ? `${names.get(p.member) ?? p.member}'s site` : 'mount-tam.com'}</b><span class="slug">{p.path ?? 'page not known'}</span></td>
+                  <td>{number(p.views)}</td>
+                  <td>{p.ms ? duration(p.ms) : 'No data'}</td>
+                </tr>
+              ))}
+              {!pages.length && <tr><td colspan={3} class="muted">No page views kept for this visitor.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        <h2>Everything they did</h2>
+        {byDay(events).map(([day, list]) => (
+          <section>
+            <h3 class="mono day">{day}</h3>
+            <ol class="runs timeline">
+              {list.map((e) => (
+                <li>
+                  <span class="mono">{CLOCK.format(e.ts)}</span>
+                  <span>{describe(e, names)}</span>
+                  {(e.ref_host || e.tag) && <span class="muted">{[e.ref_host && `from ${e.ref_host}`, e.tag && `tag ${e.tag}`].filter(Boolean).join(' · ')}</span>}
+                </li>
+              ))}
+            </ol>
+          </section>
+        ))}
+        {!events.length && <p class="muted">No events kept for this visitor.</p>}
         {events.length === 300 && <p class="muted">Showing the 300 most recent events.</p>}
       </Layout>,
     )

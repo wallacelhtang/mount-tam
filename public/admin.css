@@ -135,3 +135,10 @@ select{font:inherit;font-weight:700;color:var(--ink);background:#fbf7ee;border:1
 .cards.tight{grid-template-columns:repeat(auto-fit,minmax(9.5rem,1fr))}
 .grid.three{grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr))}
 #tagmaker output{overflow-wrap:anywhere;font-size:.85rem;color:var(--ink)}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:0 2rem;margin:1rem 0}
+.facts div{display:flex;justify-content:space-between;gap:1rem;padding:.45rem 0;border-bottom:1px solid var(--line)}
+.facts dt{color:var(--muted)}
+.facts dd{margin:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.day{margin:1.2rem 0 .4rem}
+.map a circle{cursor:pointer}
+.map a:hover circle,.map a:focus circle{fill:var(--blue)}
