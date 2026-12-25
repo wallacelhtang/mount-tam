@@ -27,16 +27,20 @@ function element() {
 
 function startClient(checkPreview: (url: string) => Promise<Response>, hash = '#wander') {
   const ids = ['data', 'home', 'about', 'members', 'wander', 'join', 'url', 'who', 'frame', 'open',
-    'fallback', 'fb-open', 'fb-name', 'fb-note', 'fb-error', 'prev', 'next', 'rand', 'wp', 'wn', 'wr', 'q', 'none', 'map']
+    'fallback', 'fb-open', 'fb-name', 'fb-note', 'fb-error', 'prev', 'next', 'rand', 'ring', 'q', 'none', 'map']
   const nodes = Object.fromEntries(ids.map((id) => [id, element()]))
   nodes.data.textContent = JSON.stringify({ members })
   nodes.frame.hidden = true
   const rows = members.map(element)
   const pins = members.map(element)
   const dock = Array.from({ length: 5 }, element)
+  // The home widget: embed.js has already put its three links in a shadow root.
+  const ring = Array.from({ length: 3 }, element)
+  Object.assign(nodes.ring, { shadowRoot: { querySelectorAll: () => ring } })
   runInNewContext(client, {
     document: {
       body: element(),
+      documentElement: { classList: { contains: () => false } },
       getElementById: (id: string) => nodes[id],
       querySelector: (selector: string) => selector === '.brand' ? element() : nodes[selector.slice(1)],
       querySelectorAll: (selector: string) => ({ '#rows .row': rows, '#map .pin': pins, '#dock a': dock })[selector],
@@ -46,7 +50,7 @@ function startClient(checkPreview: (url: string) => Promise<Response>, hash = '#
     addEventListener() {},
     fetch: (url: string) => url === '/elev.bin' ? Promise.resolve(new Response(null, { status: 404 })) : checkPreview(url),
   })
-  return { nodes, rows, pins, dock }
+  return { nodes, rows, pins, dock, ring }
 }
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
@@ -91,7 +95,7 @@ describe('Wander controls', () => {
   })
 
   it('pairs pin and row focus styles and only moves focus when the trigger is hidden', () => {
-    const { nodes, rows, pins, dock } = startClient(async () => Response.json({ frameable: false }), '#members')
+    const { nodes, rows, pins, dock, ring } = startClient(async () => Response.json({ frameable: false }), '#members')
     rows[0].dispatchEvent(new Event('focusin'))
     rows[0].dispatchEvent(new Event('mouseleave'))
     expect(rows[0].classes.has('hot')).toBe(true)
@@ -105,7 +109,7 @@ describe('Wander controls', () => {
     rows[1].dispatchEvent(new Event('click'))
     expect(nodes.wander.focus).toHaveBeenCalledWith({ preventScroll: true })
     dock[0].dispatchEvent(new Event('click', { cancelable: true }))
-    nodes.wn.onclick()
+    ring[2].dispatchEvent(new Event('click', { cancelable: true }))
     expect(nodes.wander.focus).toHaveBeenCalledTimes(2)
   })
 })

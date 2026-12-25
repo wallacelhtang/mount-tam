@@ -139,6 +139,11 @@ const About = ({ blocks, contact }: { blocks: Block[]; contact: SiteContent['con
   </>
 )
 
+// Phones clip fixed elements to the area between their bars and fill the bars with a flat color.
+// Page content that has scrolled under the bars does show, so on touch screens the map is laid out
+// taller than the screen and the page is held scrolled by that margin (--over in app.css).
+const EDGE_GATE = `(function(){try{if(matchMedia('(pointer: coarse)').matches)document.documentElement.classList.add('edge')}catch(e){}})()`
+const EDGE_SCROLL = `(function(){var r=document.documentElement;if(!r.classList.contains('edge'))return;try{history.scrollRestoration='manual'}catch(e){}scrollTo(0,parseFloat(getComputedStyle(r).getPropertyValue('--over'))||0)})()`
 const INTRO_GATE = `(function(){try{if((location.hash===''||location.hash==='#home')&&!matchMedia('(prefers-reduced-motion: reduce)').matches&&!sessionStorage.getItem('intro')){document.documentElement.classList.add('intro');sessionStorage.setItem('intro','1')}}catch(e){}})()`
 
 export const Page = ({
@@ -194,9 +199,14 @@ export const Page = ({
           <link rel="stylesheet" href="/app.css" />
           {/* Decide before first paint whether the opening zoom plays, so the page never flashes in first. */}
           <script dangerouslySetInnerHTML={{ __html: INTRO_GATE }} />
+          <script dangerouslySetInnerHTML={{ __html: EDGE_GATE }} />
         </head>
         <body data-p="0">
-          <Map members={members} />
+          {/* The map sits in the page itself, not fixed, so phones can draw it under their status and tool bars. */}
+          <div class="ground">
+            <Map members={members} />
+          </div>
+          <script dangerouslySetInnerHTML={{ __html: EDGE_SCROLL }} />
 
           <header class="hud mono">
             <a class="brand" href="#home"><Peak />{title}</a>
@@ -211,11 +221,8 @@ export const Page = ({
           <main>
             <section class="page" id="home" aria-labelledby="home-title">
               <h1 id="home-title" class="big"><span>Mount</span>{' '}<span class="out">Tam</span></h1>
-              <nav class="widget glass" aria-label="Visit a member">
-                <button id="wp" aria-label="Previous member">←</button>
-                <button id="wr" aria-label="Random member"><Peak /></button>
-                <button id="wn" aria-label="Next member">→</button>
-              </nav>
+              {/* The same widget members embed. Its links work without JavaScript; app.js turns them into Wander controls. */}
+              <div class="widget glass" id="ring" data-webring="mount-tam" data-member={members.find((m) => !m.placeholder)?.slug ?? members[0]?.slug}></div>
             </section>
 
             <section class="page" id="about" aria-labelledby="about-title" inert>
@@ -349,6 +356,7 @@ export const Page = ({
           <script src="/intro.js" defer></script>
           {/* Before app.js, which removes ?ref= and ?utm_source= from the address. */}
           <script src="/track.js" defer></script>
+          <script src="/embed.js" defer></script>
           <script src="/app.js" defer></script>
         </body>
       </html>

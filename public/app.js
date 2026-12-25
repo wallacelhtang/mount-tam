@@ -93,9 +93,29 @@
   $('#prev').onclick = function () { show(cur - 1) }
   $('#next').onclick = function () { show(cur + 1) }
   $('#rand').onclick = random
-  $('#wp').onclick = function () { cur = cur - 1; go(3, true) }
-  $('#wn').onclick = function () { cur = cur + 1; go(3, true) }
-  $('#wr').onclick = function () { random(); go(3, true) }
+  // The home widget is the members' widget (embed.js); here its links drive Wander instead of leaving.
+  var ring = $('#ring')
+  if (ring && ring.shadowRoot) {
+    var links = ring.shadowRoot.querySelectorAll('a')
+    var acts = [
+      ['Previous member', function () { cur = cur - 1 }],
+      ['Random member', random],
+      ['Next member', function () { cur = cur + 1 }],
+    ]
+    if (links.length === 3) Array.prototype.forEach.call(links, function (a, i) {
+      a.setAttribute('aria-label', acts[i][0])
+      a.addEventListener('click', function (e) { e.preventDefault(); acts[i][1](); go(3, true) })
+      // They act as buttons here, so Space works as well as Enter.
+      a.addEventListener('keydown', function (e) { if (e.key === ' ') { e.preventDefault(); a.click() } })
+    })
+  }
+  // Touch screens: keep the page scrolled by the map's margin so the map stays under the phone's bars.
+  if (document.documentElement.classList.contains('edge')) {
+    var over = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--over')) || 0
+    var pin = function () { if (Math.abs(scrollY - over) > 0.5 || scrollX) scrollTo(0, over) }
+    ;['scroll', 'resize', 'orientationchange', 'pageshow'].forEach(function (name) { addEventListener(name, pin) })
+    pin()
+  }
   $('.brand').onclick = function (e) { e.preventDefault(); go(0) }
 
   // Member rows and map pins light up together and open the member in Wander.

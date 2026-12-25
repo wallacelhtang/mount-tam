@@ -10,6 +10,7 @@
   var done = false
   var raf = 0
   var timers = []
+  var pad = root.classList.contains('edge') ? parseFloat(getComputedStyle(root).getPropertyValue('--over')) || 0 : 0
 
   var intro = document.createElement('div')
   intro.id = 'intro'
@@ -52,7 +53,8 @@
   // The opening view: as much of the Bay as fits without running off the image.
   function opening(vw, vh) {
     var b = data.bay.image
-    var s = Math.max(Math.min(vw / 5800, vh / 5400), vw / (b.w - 300), vh / (b.h - 300))
+    // pad: on touch screens the shot also shows under the phone's bars, above and below the screen.
+    var s = Math.max(Math.min(vw / 5800, vh / 5400), vw / (b.w - 300), (vh + 2 * pad) / (b.h - 300))
     // On narrow screens, slide west so the mountain starts in view.
     var cx = Math.min(b.x + b.w / 2, data.peak[0] + vw / s * 0.3)
     return { s: s, cx: cx, cy: b.y + b.h / 2 + Math.min(300, (b.h - 300 - vh / s) / 2) }
@@ -116,7 +118,9 @@
   }
 
   Array.prototype.forEach.call(document.querySelectorAll('#map .pin'), function (p, i) { p.style.setProperty('--i', i) })
-  document.body.insertBefore(intro, document.body.firstChild)
+  // Inside the map's wrapper, so on touch screens it is as tall as the map (see .edge in app.css).
+  var ground = document.querySelector('.ground') || document.body
+  ground.insertBefore(intro, ground.firstChild)
   addEventListener('keydown', skip, true)
   addEventListener('pointerdown', skip, true)
   addEventListener('wheel', skip, true)

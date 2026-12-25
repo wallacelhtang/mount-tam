@@ -32,6 +32,18 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .glass{background:var(--glass);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1.5px solid var(--line-strong);border-radius:14px;box-shadow:inset 0 0 0 3px var(--paper),inset 0 0 0 4px rgba(146,123,92,.32),0 18px 44px rgba(28,56,41,.16)}
 
 /* map */
+.ground{display:contents}
+/* touch screens (html.edge): the map is part of the page and --over taller at each end, see EDGE_GATE in page.tsx */
+/* The scrim spans the whole wrapper so its haze has no edge at the bars; its lowest strip fades out where the relief can run short. */
+.edge{--over:130px;overflow:hidden}
+.edge .ground{display:block;position:absolute;left:0;top:0;width:100%;height:calc(100% + 2 * var(--over));overflow:hidden}
+.edge :is(#terrain,#map,#intro){position:absolute;inset:var(--over) 0}
+.edge :is(#terrain,#map){height:calc(100% - 2 * var(--over))}
+.edge .map-scrim{position:absolute;inset:0;background:linear-gradient(to top,var(--bg) 3rem,rgb(237 229 213 / .7) 4.2rem,rgb(237 229 213 / .3) 5.6rem,transparent 7rem),linear-gradient(to bottom,rgb(237 229 213 / .5),rgb(237 229 213 / .74) calc(1.8rem + var(--over)),rgb(237 229 213 / .46) calc(3.6rem + var(--over)),rgb(237 229 213 / .18) calc(5.2rem + var(--over)),rgb(237 229 213 / .04) calc(6.8rem + var(--over)),transparent calc(8rem + var(--over)))}
+.edge #intro{overflow:visible;box-shadow:0 0 0 var(--over) var(--bg)}
+/* Safari clips fixed layers at its bars, which cut the grain and the dock's shadow off in a straight line */
+.edge body::after{position:absolute;inset:0 0 auto;height:calc(100% + 2 * var(--over))}
+.edge .dock{position:absolute;bottom:calc(1.5rem + env(safe-area-inset-bottom) - var(--over))}
 :is(#terrain,#map){position:fixed;inset:0;overflow:visible;width:100%;height:100%;transition:transform 1.3s cubic-bezier(.7,0,.2,1),opacity 1s;transform-origin:64% 40%;pointer-events:none}
 .map-scrim{position:fixed;inset:0;pointer-events:none;transition:opacity .8s;background:linear-gradient(to bottom,rgb(237 229 213 / .9),rgb(237 229 213 / .74) calc(1.8rem + env(safe-area-inset-top)),rgb(237 229 213 / .46) calc(3.6rem + env(safe-area-inset-top)),rgb(237 229 213 / .18) calc(5.2rem + env(safe-area-inset-top)),rgb(237 229 213 / .04) calc(6.8rem + env(safe-area-inset-top)),transparent calc(8rem + env(safe-area-inset-top)))}
 .map-scrim::after{content:'';position:absolute;inset:0;opacity:0;transition:opacity .5s;background:radial-gradient(ellipse 74% 62% at left bottom,rgb(237 229 213 / .88),rgb(237 229 213 / .72) 28%,rgb(237 229 213 / .42) 52%,rgb(237 229 213 / .15) 74%,rgb(237 229 213 / .03) 90%,transparent)}
@@ -71,10 +83,7 @@ body[data-p="0"] .widget,body[data-p="1"] #about>*,body[data-p="2"] #members>*,b
 #home{align-items:flex-end;justify-content:space-between}
 #home h1{font-size:min(12vw,22svh)}
 #home h1 span{display:block}
-.widget{display:flex;align-items:center;gap:.45rem;font-size:2.1rem;font-weight:900;padding:.4rem .85rem;border-radius:999px;color:var(--fg);box-shadow:0 12px 30px rgba(28,56,41,.16)}
-.widget button{display:grid;place-items:center;min-width:2.75rem;min-height:2.75rem;line-height:1;border-radius:50%;transition:color .15s,background .15s}
-.widget button:hover{color:var(--blue);background:rgba(39,83,110,.09)}
-.widget svg{width:2.4rem;height:1.7rem;display:block}
+.widget{padding:.55rem 1rem .75rem;border-radius:999px;color:var(--fg);box-shadow:0 12px 30px rgba(28,56,41,.16);--webring-size:1.15rem;--webring-accent:var(--blue);--webring-fog:var(--paper)}
 
 #about{align-items:center}
 .card{max-width:44rem;max-height:100%;overflow-y:auto;padding:2.4rem 2.7rem}
@@ -184,6 +193,9 @@ body[data-p="0"] .widget,body[data-p="1"] #about>*,body[data-p="2"] #members>*,b
   .row .from{font-size:.7rem}
   body[data-p="0"] :is(#terrain,#map){transform:translate(-38%,0) scale(.8)}
   body[data-p="2"] :is(#terrain,#map){transform:translate(-38%,-18%) scale(.8)}
+  /* Members shifts the map up past the relief's lower edge on tall phones: fog rises over that edge. */
+  .map-scrim::before{content:'';position:absolute;inset:0;opacity:0;transition:opacity .8s;--f:calc(var(--over,0px) + 9vh);background:linear-gradient(to top,var(--bg) var(--f),rgb(237 229 213 / .82) calc(var(--f) + 2rem),rgb(237 229 213 / .5) calc(var(--f) + 4.5rem),rgb(237 229 213 / .2) calc(var(--f) + 7rem),transparent calc(var(--f) + 10rem))}
+  body[data-p="2"] .map-scrim::before{opacity:1}
   .lab,.place{display:none}
   .ctl .who{flex-basis:100%;order:-1}
   .ctl .btn{flex:1;text-align:center;padding:.55rem .4rem}
