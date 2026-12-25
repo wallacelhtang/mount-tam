@@ -41,6 +41,9 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .edge :is(#terrain,#map){height:calc(100% - 2 * var(--over))}
 .edge .map-scrim{position:absolute;inset:0;background:linear-gradient(to top,var(--bg) 3rem,rgb(237 229 213 / .7) 4.2rem,rgb(237 229 213 / .3) 5.6rem,transparent 7rem),linear-gradient(to bottom,rgb(237 229 213 / .5),rgb(237 229 213 / .74) calc(1.8rem + var(--over)),rgb(237 229 213 / .46) calc(3.6rem + var(--over)),rgb(237 229 213 / .18) calc(5.2rem + var(--over)),rgb(237 229 213 / .04) calc(6.8rem + var(--over)),transparent calc(8rem + var(--over)))}
 .edge #intro{overflow:visible;box-shadow:0 0 0 var(--over) var(--bg)}
+/* Safari clips fixed layers at its bars, which cut the grain and the dock's shadow off in a straight line */
+.edge body::after{position:absolute;inset:0 0 auto;height:calc(100% + 2 * var(--over))}
+.edge .dock{position:absolute;bottom:calc(1.5rem + env(safe-area-inset-bottom) - var(--over))}
 :is(#terrain,#map){position:fixed;inset:0;overflow:visible;width:100%;height:100%;transition:transform 1.3s cubic-bezier(.7,0,.2,1),opacity 1s;transform-origin:64% 40%;pointer-events:none}
 .map-scrim{position:fixed;inset:0;pointer-events:none;transition:opacity .8s;background:linear-gradient(to bottom,rgb(237 229 213 / .9),rgb(237 229 213 / .74) calc(1.8rem + env(safe-area-inset-top)),rgb(237 229 213 / .46) calc(3.6rem + env(safe-area-inset-top)),rgb(237 229 213 / .18) calc(5.2rem + env(safe-area-inset-top)),rgb(237 229 213 / .04) calc(6.8rem + env(safe-area-inset-top)),transparent calc(8rem + env(safe-area-inset-top)))}
 .map-scrim::after{content:'';position:absolute;inset:0;opacity:0;transition:opacity .5s;background:radial-gradient(ellipse 74% 62% at left bottom,rgb(237 229 213 / .88),rgb(237 229 213 / .72) 28%,rgb(237 229 213 / .42) 52%,rgb(237 229 213 / .15) 74%,rgb(237 229 213 / .03) 90%,transparent)}
