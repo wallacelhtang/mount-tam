@@ -165,7 +165,7 @@ export function createAdmin(data: AdminData) {
         const [day, seven, top] = await Promise.all([
           totals(c.env.DB, { scope: { type: 'site' }, since: rangeStart('24h') }),
           totals(c.env.DB, week),
-          breakdown(c.env.DB, { scope: { type: 'members' }, since: week.since }, 'member', 1),
+          breakdown(c.env.DB, { scope: { type: 'members' }, since: week.since }, 'member', 1, 'views'),
         ])
         traffic = { day, week: seven, top: top[0] }
       } catch (error) {

@@ -82,6 +82,8 @@ const DIMENSIONS = {
   refpage: { expr: 'e.ref_url', extra: 'AND e.ref_url IS NOT NULL' },
   page: { expr: `COALESCE(e.path, 'Page not known (iframe widget)')`, extra: '' },
   member: { expr: 'e.member', extra: 'AND e.member IS NOT NULL' },
+  // Pages across every member's site: the same path on two sites is two pages.
+  memberpage: { expr: `e.member || COALESCE(e.path, ' (page not known)')`, extra: 'AND e.member IS NOT NULL' },
   country: { expr: `COALESCE(v.country, 'Unknown')`, extra: '' },
   city: { expr: `v.city || ', ' || COALESCE(v.country, '')`, extra: 'AND v.city IS NOT NULL' },
   device: { expr: `COALESCE(v.device, 'Unknown')`, extra: '' },
@@ -96,14 +98,15 @@ const DIMENSIONS = {
 } as const
 export type Dimension = keyof typeof DIMENSIONS
 
-export async function breakdown(db: D1Database, filter: Filter, dimension: Dimension, limit = 12): Promise<Row[]> {
+/** `by` is the count the rows are ranked on; pass 'views' where views are what is shown. */
+export async function breakdown(db: D1Database, filter: Filter, dimension: Dimension, limit = 12, by: 'visitors' | 'views' = 'visitors'): Promise<Row[]> {
   const w = where(filter)
   const { expr, extra } = DIMENSIONS[dimension]
   return all<Row>(
     db,
     `SELECT ${expr} AS label, COUNT(*) AS views, COUNT(DISTINCT e.visitor) AS visitors
      FROM events e JOIN visitors v ON v.id = e.visitor WHERE ${w.sql} ${extra}
-     GROUP BY label ORDER BY visitors DESC, views DESC, label LIMIT ?`,
+     GROUP BY label ORDER BY ${by === 'views' ? 'views DESC, visitors DESC' : 'visitors DESC, views DESC'}, label LIMIT ?`,
     [...w.params, limit],
   )
 }
@@ -111,10 +114,11 @@ export async function breakdown(db: D1Database, filter: Filter, dimension: Dimen
 /** The page each visit started on; `views` counts visits. */
 export async function landings(db: D1Database, filter: Filter, limit = 50): Promise<Row[]> {
   const w = where(filter)
+  const page = DIMENSIONS[filter.scope.type === 'members' ? 'memberpage' : 'page'].expr
   return all<Row>(
     db,
     `SELECT label, COUNT(*) AS views, COUNT(DISTINCT visitor) AS visitors FROM (
-       SELECT COALESCE(e.path, 'Page not known (iframe widget)') AS label, e.visitor AS visitor, e.ts AS ts, e.ref_host AS ref_host, e.tag AS tag,
+       SELECT ${page} AS label, e.visitor AS visitor, e.ts AS ts, e.ref_host AS ref_host, e.tag AS tag,
          LAG(e.ts) OVER (PARTITION BY e.visitor ORDER BY e.ts) AS prev
        FROM events e WHERE ${w.sql}
      ) WHERE ${NEW_VISIT} GROUP BY label ORDER BY views DESC, label LIMIT ?`,
@@ -144,11 +148,17 @@ export const reading = (db: D1Database, since: number) =>
      FROM (SELECT COALESCE(path, '/') AS label, COUNT(*) AS views FROM events WHERE kind = 'view' AND ts >= ? GROUP BY label) p
      LEFT JOIN (
        SELECT label, COUNT(*) AS timed, SUM(longest) AS ms, SUM(CASE WHEN longest >= 30000 THEN 1 ELSE 0 END) AS reads
-       FROM (SELECT COALESCE(MAX(path), '/') AS label, MAX(active_ms) AS longest FROM events WHERE kind = 'leave' AND ts >= ? GROUP BY visitor, COALESCE(name, id))
+       FROM (
+         SELECT COALESCE(MAX(l.path), '/') AS label, MAX(l.active_ms) AS longest FROM events l
+         WHERE l.kind = 'leave' AND l.ts >= ?
+           -- A tab opened before the period reports its time inside it; without its view it would be a read with no view.
+           AND EXISTS (SELECT 1 FROM events o WHERE o.kind = 'view' AND o.visitor = l.visitor AND o.ts >= ? AND o.ts <= l.ts AND COALESCE(o.path, '/') = COALESCE(l.path, '/'))
+         GROUP BY l.visitor, COALESCE(l.name, l.id)
+       )
        GROUP BY label
      ) t ON t.label = p.label
      ORDER BY p.views DESC, p.label LIMIT 50`,
-    [since, since],
+    [since, since, since],
   )
 
 export interface VisitorPage {

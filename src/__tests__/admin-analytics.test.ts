@@ -91,6 +91,12 @@ describe('analytics queries', () => {
     expect((await breakdown(db, site(0), 'refpage')).map((r) => r.label).sort()).toEqual(['https://www.google.com/', 'https://x.com/someone'])
     // The same view reported twice counts once, at its longest.
     expect(await reading(db, 0)).toEqual([{ label: '/', views: 4, timed: 1, ms: 40_000, reads: 1 }])
+    // A view from before the period brings neither itself nor its time into it.
+    expect(await reading(db, NOW - 2.82 * HOUR)).toEqual([{ label: '/', views: 1, timed: 0, ms: 0, reads: 0 }])
+    // Ranked by views when asked, and the same path on two members' sites stays two pages.
+    await record(db, { kind: 'widget', member: 'bob', path: '/' }, ben, { now: NOW - HOUR })
+    expect((await breakdown(db, { scope: { type: 'members' }, since: 0 }, 'member', 5, 'views')).map((r) => [r.label, r.views])).toEqual([['bob', 2], ['alice', 1]])
+    expect((await breakdown(db, { scope: { type: 'members' }, since: 0 }, 'memberpage', 5, 'views')).map((r) => r.label).sort()).toEqual(['alice/', 'bob/', 'bob/posts/hi'])
     expect(await actionRows(db, 'event', 0)).toEqual([{ label: 'panel:members', views: 1, visitors: 1 }])
     expect((await actionRows(db, 'click', 0)).map((r) => [r.label, r.views])).toEqual([['next', 1], ['random', 1]])
     expect(await actionRows(db, 'click', NOW)).toEqual([])

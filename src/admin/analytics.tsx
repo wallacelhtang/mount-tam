@@ -168,6 +168,9 @@ function kinds(sources: Row[]): Row[] {
   return [...groups.values()].sort((a, b) => b.views - a.views)
 }
 
+/** Across all member sites a page is its site and path together. */
+const pageOf = (scope: Scope) => (scope.type === 'members' ? 'memberpage' : 'page')
+
 const panelName = (name: string) => name.slice(6, 7).toUpperCase() + name.slice(7)
 
 // Builds a link with a tag on the end (?ref=linkedin-bio). Visits that arrive through it show under "Tagged links".
@@ -259,7 +262,7 @@ export function registerAnalytics(admin: Hono<any>, { members }: { members: Memb
     try {
       used = await eventsToday(db)
       if (view.tab === 'overview') {
-        const [sum, days, spots, pages, sources, countries] = await Promise.all([totals(db, filter), daily(db, filter), places(db, filter), breakdown(db, filter, 'page', 6), breakdown(db, filter, 'source', 500), breakdown(db, filter, 'country', 6)])
+        const [sum, days, spots, pages, sources, countries] = await Promise.all([totals(db, filter), daily(db, filter), places(db, filter), breakdown(db, filter, pageOf(view.scope), 6, 'views'), breakdown(db, filter, 'source', 500), breakdown(db, filter, 'country', 6)])
         body = (
           <>
             <div class="cards tight">
@@ -279,12 +282,12 @@ export function registerAnalytics(admin: Hono<any>, { members }: { members: Memb
           </>
         )
       } else if (view.tab === 'sources') {
-        const [sources, tags, bots, refPages, landed] = await Promise.all([breakdown(db, filter, 'source', 500), breakdown(db, filter, 'tag', 100), botRows(db, filter.since), breakdown(db, filter, 'refpage', 100), landings(db, filter)])
+        const [sources, tags, bots, refPages, landed] = await Promise.all([breakdown(db, filter, 'source', 500), breakdown(db, filter, 'tag', 100, 'views'), botRows(db, filter.since), breakdown(db, filter, 'refpage', 100, 'views'), landings(db, filter)])
         body = (
           <div class="grid">
             {/* Views add up across sites; visitors would be counted once per site they came from. */}
             <Bars title="Kind of source, by views" rows={kinds(sources)} unit="views" />
-            <Bars title="Referring sites" rows={sources.filter((r) => r.label !== 'Direct')} both unit="views" empty="Nobody arrived from another site in this period." />
+            <Bars title="Referring sites" rows={sources.filter((r) => r.label !== 'Direct').sort((a, b) => b.views - a.views)} both unit="views" empty="Nobody arrived from another site in this period." />
             <Bars title="Referring pages" rows={refPages} both unit="views" empty="No site shared the exact page its link was on. Many only share their name." />
             <Bars title="Landing pages" rows={landed} both unit="views" counted="Visits" />
             <Bars title="Tagged links (?ref= or ?utm_source=)" rows={tags} both unit="views" empty="Nobody arrived by a tagged link in this period. Make one below." />
@@ -293,11 +296,12 @@ export function registerAnalytics(admin: Hono<any>, { members }: { members: Memb
           </div>
         )
       } else if (view.tab === 'content') {
+        const memberScope: Scope = view.scope.type === 'member' ? view.scope : { type: 'members' }
         const [panels, sitePages, memberPages, byMember] = await Promise.all([
           actionRows(db, 'event', filter.since),
-          breakdown(db, { scope: { type: 'site' }, since: filter.since }, 'page', 100),
-          breakdown(db, { scope: view.scope.type === 'member' ? view.scope : { type: 'members' }, since: filter.since }, 'page', 100),
-          breakdown(db, { scope: { type: 'members' }, since: filter.since }, 'member', 500),
+          breakdown(db, { scope: { type: 'site' }, since: filter.since }, 'page', 100, 'views'),
+          breakdown(db, { scope: memberScope, since: filter.since }, pageOf(memberScope), 100, 'views'),
+          breakdown(db, { scope: { type: 'members' }, since: filter.since }, 'member', 500, 'views'),
         ])
         body = (
           <div class="grid">
