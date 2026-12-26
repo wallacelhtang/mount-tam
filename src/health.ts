@@ -66,7 +66,7 @@ export function siteScripts(html: string, pageUrl: string): string[] {
   }
   for (const [tag] of live.matchAll(/<(?:script|link)\b[^>]*>/gi)) {
     const isScript = /^<script/i.test(tag)
-    if (!isScript && !/^modulepreload$/i.test(attr(tag, 'rel') ?? '')) continue
+    if (!isScript && !/(?:^|\s)modulepreload(?:\s|$)/i.test(attr(tag, 'rel') ?? '')) continue
     const value = attr(tag, isScript ? 'src' : 'href')
     if (!value) continue
     try {

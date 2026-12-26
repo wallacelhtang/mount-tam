@@ -84,8 +84,12 @@ describe('sites that add the widget with JavaScript', () => {
   it('skips commented-out tags and data-src, and follows <base> and &amp;', () => {
     const html =
       '<base href="/app/"><!-- <script src="/old.js"></script> -->' +
-      '<script data-src="/lazy.js" src="main.js?a=1&amp;b=2"></script>'
-    expect(siteScripts(html, 'https://jane.example/')).toEqual(['https://jane.example/app/main.js?a=1&b=2'])
+      '<script data-src="/lazy.js" src="main.js?a=1&amp;b=2"></script>' +
+      '<link rel="preload modulepreload" href="chunk.js">'
+    expect(siteScripts(html, 'https://jane.example/')).toEqual([
+      'https://jane.example/app/main.js?a=1&b=2',
+      'https://jane.example/app/chunk.js',
+    ])
   })
 
   it('says so when scripts were left unread', async () => {
