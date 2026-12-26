@@ -93,9 +93,8 @@ describe('sites that add the widget with JavaScript', () => {
   })
 
   it('says so when scripts were left unread', async () => {
-    const { asked, fetchFn } = site({ '/assets/index.js': bundle })
-    expect(await checkMemberHealth(jane, fetchFn, undefined, 0)).toBe('embed not in the HTML; scripts not fully read')
-    expect(asked).toEqual([jane.url])
+    const { fetchFn } = site({ '/assets/main.js': 'boot()' })
+    expect(await checkMemberHealth(jane, fetchFn)).toBe('embed not in the HTML; scripts not fully read')
   })
 
   const site = (scripts: Record<string, string>) => {

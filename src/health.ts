@@ -120,7 +120,6 @@ export async function checkMemberHealth(
   member: Member,
   fetchFn: typeof fetch = fetch,
   ringOrigin?: string,
-  maxScripts: number = MAX_SCRIPTS,
 ): Promise<string | null> {
   try {
     const res = await fetchFn(member.url, {
@@ -131,9 +130,8 @@ export async function checkMemberHealth(
     if (!res.ok) return `HTTP ${res.status}`
     const html = await readCappedText(res)
     if (hasWebringEmbed(html, member.slug, ringOrigin)) return null
-    const scripts = siteScripts(html, res.url || member.url)
-    let unread = Math.max(0, scripts.length - Math.max(0, maxScripts))
-    for (const src of scripts.slice(0, Math.max(0, maxScripts))) {
+    let unread = 0
+    for (const src of siteScripts(html, res.url || member.url)) {
       try {
         const script = await fetchFn(src, {
           redirect: 'follow',

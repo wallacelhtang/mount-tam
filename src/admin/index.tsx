@@ -245,8 +245,14 @@ export function createAdmin(data: AdminData) {
       // Failing members first, so they are always inside the limit.
       const order = [...failed.map((f) => f.member), ...alive].slice(0, LIVE_CHECK_LIMIT)
       const origin = c.env.RING_ORIGIN?.trim() || undefined
-      const scripts = order.length ? Math.floor((LIVE_REQUEST_BUDGET - order.length) / order.length) : 0
-      const results = await Promise.all(order.map((m) => checkMemberHealth(m, fetch, origin, Math.min(6, scripts))))
+      // Every home page is read; scripts share whatever requests are left.
+      const pages = new Set(order.map((m) => m.url))
+      let spare = LIVE_REQUEST_BUDGET - order.length
+      const budgeted = ((input: RequestInfo | URL, init?: RequestInit) => {
+        if (!pages.has(String(input)) && spare-- <= 0) throw new Error('out of requests')
+        return fetch(input, init)
+      }) as typeof fetch
+      const results = await Promise.all(order.map((m) => checkMemberHealth(m, budgeted, origin)))
       order.forEach((m, i) => live.set(m.slug, results[i]))
     }
 
