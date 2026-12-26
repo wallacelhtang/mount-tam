@@ -112,7 +112,7 @@ describe('sites that add the widget with JavaScript', () => {
   })
 
   it('still fails when no script mentions the ring', async () => {
-    const { fetchFn } = site({ '/assets/main.js': 'boot()' })
+    const { fetchFn } = site({ '/assets/main.js': 'boot()', '/assets/index.js': 'more()' })
     expect(await checkMemberHealth(jane, fetchFn)).toBe('embed missing from site')
   })
 })
