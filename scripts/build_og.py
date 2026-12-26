@@ -3,12 +3,12 @@
 
 public/og.jpg is what iMessage, Slack and the like show for a link: a
 1200x630 crop of public/relief.jpg with the ring and the title drawn on top.
-public/apple-touch-icon.png and public/favicon.ico are the mark from
-public/favicon.svg for browsers that don't take an SVG icon.
+public/favicon.svg, public/apple-touch-icon.png and public/favicon.ico are the
+widget's mark (the mountain with the sun up behind it), read from public/embed.js.
 
 Needs Pillow. Fonts are downloaded once into .cache/fonts.
 """
-import json, math, os, urllib.request
+import json, math, os, re, urllib.request
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
@@ -21,7 +21,7 @@ BG, PAPER, FG, BROWN, BLUE = "#ede5d5", "#f6f0e3", "#1c3829", "#8a5129", "#27536
 W, H = 1200, 630
 PEAK_AT = (900, 250)                    # where the peak sits in the preview
 LOOP = dict(dx=40, dy=-5, rx=150, ry=115, start=-100, stops=5)  # as in src/page.tsx
-MARK = [(12, 96), (30, 72), (38, 78), (56, 44), (62, 52), (70, 30), (77, 46), (84, 40), (98, 68), (104, 64), (112, 96)]
+ART = (2, 14, 116, 82.5)                # the widget artwork's viewBox in public/embed.js
 S = 2                                   # draw at 2x, then downscale for smooth edges
 
 
@@ -34,6 +34,29 @@ def font(name, size, weight=None):
     if weight:
         f.set_variation_by_axes([weight])
     return f
+
+
+def artwork():
+    """The widget's mountain and sun stripes: [(colour or None for the mountain, path data)], back to front."""
+    with open(os.path.join(ROOT, "public", "embed.js")) as f:
+        js = f.read()
+    mountain = re.search(r"const MOUNTAIN = '([^']+)'", js).group(1)
+    stripes = re.findall(r'"(M[^"]+)"', re.search(r"const STRIPES = \[(.*?)\];", js, re.S).group(1))
+    colors = re.findall(r"#[0-9A-Fa-f]{6}", re.search(r"const STRIPE_COLORS = \[(.*?)\]", js).group(1))
+    return list(zip(colors, stripes)) + [(None, mountain)]
+
+
+def draw_mark(d, x, y, width, mountain):
+    """Draws the mark `width` pixels wide with its top left at (x, y). The paths are straight segments only."""
+    k = width / ART[2]
+    for color, path in artwork():
+        for ring in path.split("M")[1:]:
+            pts = [tuple(float(v) for v in p.split()) for p in ring.replace("Z", "").split("L")]
+            d.polygon([(x + (px - ART[0]) * k, y + (py - ART[1]) * k) for px, py in pts], fill=color or mountain)
+
+
+# The mark sits centred on a 120-unit tile.
+TILE_MARK = dict(x=13, y=26.6, width=94)
 
 
 def preview():
@@ -79,7 +102,7 @@ def preview():
     d.text((54 * S, 418 * S), "MOUNT", font=title, fill=FG, anchor="ls")
     d.text((54 * S, 566 * S), "TAM", font=title, fill=PAPER, anchor="ls", stroke_width=4 * S, stroke_fill=BLUE)
 
-    d.polygon([((60 + (px_ - 12) * 0.34) * S, (72 - (96 - py_) * 0.34) * S) for px_, py_ in MARK], fill=FG)
+    draw_mark(d, 60 * S, 46 * S, 38 * S, FG)
     d.text((108 * S, 62 * S), "MOUNT TAM WEBRING", font=font("IBMPlexMono.ttf", 17 * S), fill=FG, anchor="lm", stroke_width=2 * S, stroke_fill=PAPER)
 
     out = os.path.join(ROOT, "public", "og.jpg")
@@ -88,17 +111,26 @@ def preview():
 
 
 def icon(size, radius):
-    """The favicon.svg mark; `radius` is the corner radius on its 120-unit box."""
+    """The favicon.svg tile; `radius` is the corner radius on its 120-unit box."""
     n = size * 4
     im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     d.rounded_rectangle((0, 0, n - 1, n - 1), radius=radius * n // 120, fill=FG)
-    d.polygon([(x * n / 120, y * n / 120) for x, y in MARK], fill=PAPER)
+    draw_mark(d, TILE_MARK["x"] * n / 120, TILE_MARK["y"] * n / 120, TILE_MARK["width"] * n / 120, PAPER)
     return im.resize((size, size), Image.LANCZOS)
+
+
+def svg():
+    k = TILE_MARK["width"] / ART[2]
+    move = f'translate({TILE_MARK["x"]} {TILE_MARK["y"]}) scale({k:.4f}) translate({-ART[0]} {-ART[1]})'
+    paths = "".join(f'<path fill="{color or PAPER}" d="{path}"/>' for color, path in artwork())
+    with open(os.path.join(ROOT, "public", "favicon.svg"), "w") as f:
+        f.write(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><rect width="120" height="120" rx="24" fill="{FG}"/><g transform="{move}">{paths}</g></svg>\n')
 
 
 if __name__ == "__main__":
     preview()
+    svg()
     # iOS rounds the corners itself, so the touch icon is a full square.
     icon(180, 0).convert("RGB").save(os.path.join(ROOT, "public", "apple-touch-icon.png"), optimize=True)
     icon(48, 24).save(os.path.join(ROOT, "public", "favicon.ico"), sizes=[(16, 16), (32, 32), (48, 48)])
