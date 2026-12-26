@@ -35,6 +35,45 @@ export function hasWebringEmbed(html: string, slug: string, ringOrigin?: string)
 }
 
 const MAX_BODY_BYTES = 512 * 1024
+const MAX_SCRIPT_BYTES = 2 * 1024 * 1024
+const MAX_SCRIPTS = 6
+
+/** The page's own script files, for sites that add the widget with JavaScript. */
+export function siteScripts(html: string, pageUrl: string): string[] {
+  const urls: string[] = []
+  let page: URL
+  try {
+    page = new URL(pageUrl)
+  } catch {
+    return urls
+  }
+  for (const [tag] of html.matchAll(/<(?:script|link)\b[^>]*>/gi)) {
+    const isScript = /^<script/i.test(tag)
+    if (!isScript && !/\brel\s*=\s*["']?modulepreload/i.test(tag)) continue
+    const src = tag.match(
+      new RegExp(`\\b${isScript ? 'src' : 'href'}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i'),
+    )
+    const value = src?.[1] ?? src?.[2] ?? src?.[3]
+    if (!value) continue
+    try {
+      const url = new URL(value, page)
+      if (url.origin === page.origin && !urls.includes(url.href)) urls.push(url.href)
+    } catch {
+      // Not a usable address.
+    }
+  }
+  return urls.slice(0, MAX_SCRIPTS)
+}
+
+/** Returns true when a script sets up the ring widget for this member. */
+export function scriptHasWebringEmbed(js: string, slug: string, ringOrigin?: string): boolean {
+  if (hasWebringEmbed(js, slug, ringOrigin)) return true
+  const s = escapeRegExp(slug)
+  const ring = ringOrigin
+    ? escapeRegExp(ringOrigin.replace(/\/+$/, ''))
+    : 'https://[^/"\'`\\s]*(?:mount-tam|mounttam|mttam)[^/"\'`\\s]*'
+  return new RegExp(`(["'\`])${s}\\1`).test(js) && new RegExp(`["'\`]${ring}["'\`/]`, 'i').test(js)
+}
 
 async function readCappedText(res: Response, maxBytes: number = MAX_BODY_BYTES): Promise<string> {
   if (!res.body) return (await res.text()).slice(0, maxBytes)
@@ -76,8 +115,22 @@ export async function checkMemberHealth(
     })
     if (!res.ok) return `HTTP ${res.status}`
     const html = await readCappedText(res)
-    if (!hasWebringEmbed(html, member.slug, ringOrigin)) return 'embed missing from site'
-    return null
+    if (hasWebringEmbed(html, member.slug, ringOrigin)) return null
+    for (const src of siteScripts(html, res.url || member.url)) {
+      try {
+        const script = await fetchFn(src, {
+          redirect: 'follow',
+          headers: { 'user-agent': 'mount-tam-webring-healthcheck' },
+          signal: AbortSignal.timeout(10000),
+        })
+        if (!script.ok) continue
+        const js = await readCappedText(script, MAX_SCRIPT_BYTES)
+        if (scriptHasWebringEmbed(js, member.slug, ringOrigin)) return null
+      } catch {
+        // A script that fails to load is not proof either way.
+      }
+    }
+    return 'embed missing from site'
   } catch {
     return 'site unreachable'
   }
