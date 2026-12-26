@@ -3,17 +3,21 @@ import type { Context, Hono } from 'hono'
 import type { Child } from 'hono/jsx'
 import {
   RANGES,
+  actionRows,
   botRows,
   breakdown,
   daily,
   eventsToday,
+  landings,
   places,
+  reading,
   rangeStart,
   ringRows,
   setLabel,
   sourceCategory,
   totals,
   visitorDetail,
+  visitorPages,
   visitorRows,
   type Filter,
   type Place,
@@ -21,6 +25,7 @@ import {
   type Row,
   type Scope,
   type TimelineEvent,
+  type VisitorPage,
 } from '../analytics/queries'
 import { DEFAULT_DAILY_EVENT_LIMIT } from '../analytics/store'
 import type { Member } from '../members'
@@ -32,8 +37,11 @@ type Ctx = Context<Env>
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
+  { id: 'content', label: 'Content' },
   { id: 'sources', label: 'Sources' },
   { id: 'audience', label: 'Audience' },
+  { id: 'engagement', label: 'Engagement' },
+  { id: 'interactions', label: 'Interactions' },
   { id: 'ring', label: 'Ring' },
   { id: 'visitors', label: 'Visitors' },
 ] as const
@@ -70,38 +78,78 @@ function duration(ms: number | null): string {
 }
 
 /** Dots on a world map, sized by visitors. Longitude and latitude are plotted directly (equirectangular). */
-const WorldMap = ({ spots }: { spots: Place[] }) => {
+const WorldMap = ({ spots, link }: { spots: Place[]; link?: (place: Place) => string | undefined }) => {
   const most = Math.max(1, ...spots.map((p) => p.visitors))
   return (
     <figure class="map">
       <svg viewBox="0 0 1000 420" role="img" aria-label={`World map with ${spots.length} visitor locations`}>
         <image href="/world.svg" x="0" y="0" width="1000" height="500" />
-        {spots.map((p) => (
-          <circle cx={(((p.lon + 180) / 360) * 1000).toFixed(1)} cy={(((90 - p.lat) / 180) * 500).toFixed(1)} r={(3 + 9 * Math.sqrt(p.visitors / most)).toFixed(1)}>
-            <title>{`${[p.city, p.country].filter(Boolean).join(', ') || 'Unknown place'}: ${number(p.visitors)} ${p.visitors === 1 ? 'visitor' : 'visitors'}`}</title>
-          </circle>
-        ))}
+        {spots.map((p) => {
+          const dot = (
+            <circle cx={(((p.lon + 180) / 360) * 1000).toFixed(1)} cy={(((90 - p.lat) / 180) * 500).toFixed(1)} r={(3 + 9 * Math.sqrt(p.visitors / most)).toFixed(1)}>
+              <title>{`${[p.city, p.country].filter(Boolean).join(', ') || 'Unknown place'}: ${number(p.visitors)} ${p.visitors === 1 ? 'visitor' : 'visitors'}`}</title>
+            </circle>
+          )
+          const to = link?.(p)
+          return to ? <a href={to}>{dot}</a> : dot
+        })}
       </svg>
       {!spots.length && <figcaption class="muted">No located visitors in this period.</figcaption>}
     </figure>
   )
 }
 
-const Bars = ({ title, rows, unit = 'visitors', note }: { title: string; rows: { label: string; visitors?: number; views: number }[]; unit?: 'visitors' | 'views'; note?: (label: string) => Child }) => {
+const FOLD = 12
+
+/** A ranked list with a bar behind each row. Rows past the first twelve fold away under "Show all". */
+const Bars = ({ title, rows, unit = 'visitors', both = false, counted = 'Views', empty = 'Nothing recorded in this period.', note }: { title: string; rows: { label: string; visitors?: number; views: number }[]; unit?: 'visitors' | 'views'; both?: boolean; counted?: string; empty?: string; note?: (label: string) => Child }) => {
   const value = (r: { visitors?: number; views: number }) => (unit === 'visitors' ? (r.visitors ?? 0) : r.views)
   const most = Math.max(1, ...rows.map(value))
+  const line = (r: { label: string; visitors?: number; views: number }) => (
+    <li style={`--share:${((value(r) / most) * 100).toFixed(1)}%`}>
+      <span>{r.label}{note?.(r.label)}</span>
+      <b>{number(value(r))}</b>
+      {both && <i>{number(r.visitors ?? 0)}</i>}
+    </li>
+  )
   return (
     <section class="panel list">
       <h2>{title}</h2>
       {rows.length ? (
-        <ol>
-          {rows.map((r) => (
-            <li style={`--share:${((value(r) / most) * 100).toFixed(1)}%`}>
-              <span>{r.label}{note?.(r.label)}</span>
-              <b>{number(value(r))}</b>
-            </li>
-          ))}
-        </ol>
+        <>
+          {both && <p class="mono heads"><span>{counted}</span><span>Visitors</span></p>}
+          <ol>{rows.slice(0, FOLD).map(line)}</ol>
+          {rows.length > FOLD && (
+            <details>
+              <summary>Show all {number(rows.length)}</summary>
+              <ol>{rows.slice(FOLD).map(line)}</ol>
+            </details>
+          )}
+        </>
+      ) : (
+        <p class="muted">{empty}</p>
+      )}
+    </section>
+  )
+}
+
+/** Bars over time: the wide pale bar is page views, the narrow dark bar inside it is visitors. */
+const Chart = ({ days }: { days: { day: string; views: number; visitors: number }[] }) => {
+  const most = Math.max(1, ...days.map((d) => d.views))
+  const every = Math.max(1, Math.ceil(days.length / 6))
+  return (
+    <section class="panel">
+      <h2>Views and visitors per day</h2>
+      {days.length ? (
+        <>
+          <p class="legend"><span class="key views" /> Page views <span class="key people" /> Visitors <span class="tallest">Tallest bar: {number(most)}</span></p>
+          <div class="chart" role="img" aria-label="Page views and visitors per day">
+            {days.map((d) => (
+              <span style={`--h:${((d.views / most) * 100).toFixed(1)}%;--v:${(d.views ? Math.min(1, d.visitors / d.views) * 100 : 0).toFixed(1)}%`} title={`${d.day}: ${number(d.views)} ${d.views === 1 ? 'view' : 'views'}, ${number(d.visitors)} ${d.visitors === 1 ? 'visitor' : 'visitors'}`}><i /></span>
+            ))}
+          </div>
+          <p class="mono axis">{days.map((d, i) => <span>{i % every === 0 ? d.day.slice(5) : ''}</span>)}</p>
+        </>
       ) : (
         <p class="muted">Nothing recorded in this period.</p>
       )}
@@ -109,23 +157,53 @@ const Bars = ({ title, rows, unit = 'visitors', note }: { title: string; rows: {
   )
 }
 
-const Chart = ({ days }: { days: { day: string; views: number; visitors: number }[] }) => {
-  const most = Math.max(1, ...days.map((d) => d.views))
-  return (
-    <section class="panel">
-      <h2>Views per day</h2>
-      {days.length ? (
-        <div class="chart" role="img" aria-label="Views per day">
-          {days.map((d) => (
-            <span style={`--h:${((d.views / most) * 100).toFixed(1)}%`} title={`${d.day}: ${number(d.views)} views, ${number(d.visitors)} visitors`} />
-          ))}
-        </div>
-      ) : (
-        <p class="muted">Nothing recorded in this period.</p>
-      )}
-      {days.length > 0 && <p class="mono axis"><span>{days[0].day}</span><span>{days[days.length - 1].day}</span></p>}
-    </section>
-  )
+/** Direct, Search, Social and Other, added up from referring sites. Views add up across sites; visitors would be counted once per site. */
+function kinds(sources: Row[]): Row[] {
+  const groups = new Map<string, Row>()
+  for (const s of sources) {
+    const key = sourceCategory(s.label)
+    const g = groups.get(key) ?? { label: key, views: 0, visitors: 0 }
+    groups.set(key, { label: key, views: g.views + s.views, visitors: g.visitors + s.visitors })
+  }
+  return [...groups.values()].sort((a, b) => b.views - a.views)
+}
+
+/** Across all member sites a page is its site and path together. */
+const pageOf = (scope: Scope) => (scope.type === 'members' ? 'memberpage' : 'page')
+
+const panelName = (name: string) => name.slice(6, 7).toUpperCase() + name.slice(7)
+
+// Builds a link with a tag on the end (?ref=linkedin-bio). Visits that arrive through it show under "Tagged links".
+const TAG_SCRIPT = `(function(){var f=document.getElementById('tagmaker');if(!f)return;var o=f.querySelector('output'),b=f.querySelector('button');function link(){var t=f.tag.value.trim().toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,60);return t?'https://mount-tam.com/?ref='+t+f.panel.value:''}function show(){var l=link();o.textContent=l||'Type a tag to make a link.';b.disabled=!l}f.addEventListener('input',show);f.addEventListener('submit',function(e){e.preventDefault();var l=link();if(!l||!navigator.clipboard)return;navigator.clipboard.writeText(l).then(function(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy link'},1500)})});show()})()`
+
+const TagLinkMaker = () => (
+  <form class="panel" id="tagmaker">
+    <h2>Make a tagged link</h2>
+    <div class="fields">
+      <label><span class="label">Opens on</span>
+        <select name="panel">
+          <option value="">Home</option><option value="#about">About</option><option value="#members">Members</option><option value="#wander">Wander</option><option value="#join">Join</option>
+        </select>
+      </label>
+      <label><span class="label">Tag: where you'll share it</span><input name="tag" maxlength={60} placeholder="linkedin-bio" autocomplete="off" /></label>
+    </div>
+    <output class="slug" aria-live="polite" />
+    <button class="button small" type="submit" disabled>Copy link</button>
+    <script dangerouslySetInnerHTML={{ __html: TAG_SCRIPT }} />
+  </form>
+)
+
+const DAY = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
+const CLOCK = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit', second: '2-digit' })
+
+/** Splits a newest-first timeline into Pacific days, keeping the order. */
+function byDay(events: TimelineEvent[]): [string, TimelineEvent[]][] {
+  const days = new Map<string, TimelineEvent[]>()
+  for (const e of events) {
+    const day = DAY.format(e.ts)
+    days.set(day, [...(days.get(day) ?? []), e])
+  }
+  return [...days]
 }
 
 function describe(e: TimelineEvent, names: Map<string, string>): string {
@@ -184,7 +262,7 @@ export function registerAnalytics(admin: Hono<any>, { members }: { members: Memb
     try {
       used = await eventsToday(db)
       if (view.tab === 'overview') {
-        const [sum, days, spots, pages] = await Promise.all([totals(db, filter), daily(db, filter), places(db, filter), breakdown(db, filter, 'page')])
+        const [sum, days, spots, pages, sources, countries] = await Promise.all([totals(db, filter), daily(db, filter), places(db, filter), breakdown(db, filter, pageOf(view.scope), 6, 'views'), breakdown(db, filter, 'source', 500), breakdown(db, filter, 'country', 6)])
         body = (
           <>
             <div class="cards tight">
@@ -196,25 +274,75 @@ export function registerAnalytics(admin: Hono<any>, { members }: { members: Memb
             </div>
             <Chart days={days} />
             <section class="panel"><h2>Where visitors are</h2><WorldMap spots={spots} /></section>
-            <Bars title={onSite ? 'Pages' : 'Pages on member sites'} rows={pages} unit="views" />
+            <div class="grid three">
+              <Bars title={onSite ? 'Top pages' : 'Top pages on member sites'} rows={pages} unit="views" />
+              <Bars title="Top sources" rows={kinds(sources)} unit="views" />
+              <Bars title="Top countries" rows={countries} />
+            </div>
           </>
         )
       } else if (view.tab === 'sources') {
-        const [sources, tags, bots] = await Promise.all([breakdown(db, filter, 'source', 500), breakdown(db, filter, 'tag'), botRows(db, filter.since)])
-        const groups = new Map<string, Row>()
-        for (const s of sources) {
-          const key = sourceCategory(s.label)
-          const g = groups.get(key) ?? { label: key, views: 0, visitors: 0 }
-          groups.set(key, { label: key, views: g.views + s.views, visitors: g.visitors + s.visitors })
-        }
+        const [sources, tags, bots, refPages, landed] = await Promise.all([breakdown(db, filter, 'source', 500), breakdown(db, filter, 'tag', 100, 'views'), botRows(db, filter.since), breakdown(db, filter, 'refpage', 100, 'views'), landings(db, filter)])
         body = (
           <div class="grid">
             {/* Views add up across sites; visitors would be counted once per site they came from. */}
-            <Bars title="Kind of source, by views" rows={[...groups.values()].sort((a, b) => b.views - a.views)} unit="views" />
-            <Bars title="Referring sites" rows={sources.slice(0, 30)} />
-            <Bars title="Tagged links (?ref= or ?utm_source=)" rows={tags} />
+            <Bars title="Kind of source, by views" rows={kinds(sources)} unit="views" />
+            <Bars title="Referring sites" rows={sources.filter((r) => r.label !== 'Direct').sort((a, b) => b.views - a.views)} both unit="views" empty="Nobody arrived from another site in this period." />
+            <Bars title="Referring pages" rows={refPages} both unit="views" empty="No site shared the exact page its link was on. Many only share their name." />
+            <Bars title="Landing pages" rows={landed} both unit="views" counted="Visits" />
+            <Bars title="Tagged links (?ref= or ?utm_source=)" rows={tags} both unit="views" empty="Nobody arrived by a tagged link in this period. Make one below." />
             <Bars title="Bots, whole ring" rows={bots} unit="views" />
+            <TagLinkMaker />
           </div>
+        )
+      } else if (view.tab === 'content') {
+        const memberScope: Scope = view.scope.type === 'member' ? view.scope : { type: 'members' }
+        const [panels, sitePages, memberPages, byMember] = await Promise.all([
+          actionRows(db, 'event', filter.since),
+          breakdown(db, { scope: { type: 'site' }, since: filter.since }, 'page', 100, 'views'),
+          breakdown(db, { scope: memberScope, since: filter.since }, pageOf(memberScope), 100, 'views'),
+          breakdown(db, { scope: { type: 'members' }, since: filter.since }, 'member', 500, 'views'),
+        ])
+        body = (
+          <div class="grid">
+            <Bars title="Panels opened on mount-tam.com" rows={panels.filter((r) => r.label.startsWith('panel:')).map((r) => ({ ...r, label: panelName(r.label) }))} both unit="views" counted="Opens" empty="Nobody switched panel in this period." />
+            <Bars title="Pages on mount-tam.com" rows={sitePages} both unit="views" />
+            <Bars title="Member sites, by widget views" rows={byMember.map((r) => ({ ...r, label: names.get(r.label) ?? r.label }))} both unit="views" empty="No member's widget was seen in this period." />
+            <Bars title={view.scope.type === 'member' ? `Pages on ${names.get(view.scope.slug)}'s site` : 'Pages on member sites'} rows={memberPages} both unit="views" empty="No member page showed the widget in this period." />
+          </div>
+        )
+      } else if (view.tab === 'engagement') {
+        const rows = (await reading(db, filter.since)).filter((r) => r.timed > 0)
+        const share = (n: number, of: number) => (of ? `${Math.round((n / of) * 100)}%` : 'No data')
+        body = rows.length ? (
+          <>
+            <p>Every open is a view. A read is a view that stayed on screen for 30 seconds or more. Time only counts while the tab is the one being looked at. This tab always covers mount-tam.com; member sites do not report time.</p>
+            <div class="scroll">
+              <table>
+                <thead><tr><th>Page</th><th>Views</th><th>Reads</th><th>Read rate</th><th>Average time</th></tr></thead>
+                <tbody>
+                  {rows.map((r) => (
+                    <tr><td><b>{r.label}</b></td><td>{number(r.views)}</td><td>{number(r.reads)}</td><td>{share(r.reads, r.timed)}</td><td>{duration(r.ms / r.timed)}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        ) : (
+          <p class="muted">No page has reported how long it was open in this period yet.</p>
+        )
+      } else if (view.tab === 'interactions') {
+        const [events, clicks] = await Promise.all([actionRows(db, 'event', filter.since), actionRows(db, 'click', filter.since)])
+        const clickNames: Record<string, string> = { next: 'Next member', prev: 'Previous member', random: 'Random member' }
+        body = (
+          <>
+            <p>What people did on mount-tam.com and with the widget on members' sites. This tab always covers the whole ring.</p>
+            <div class="grid">
+              <Bars title="Panels opened" rows={events.filter((r) => r.label.startsWith('panel:')).map((r) => ({ ...r, label: panelName(r.label) }))} both unit="views" counted="Times" empty="Nobody switched panel in this period." />
+              <Bars title="Ring links clicked" rows={clicks.map((r) => ({ ...r, label: clickNames[r.label] ?? r.label }))} both unit="views" counted="Times" empty="Nobody clicked a ring link in this period." />
+              <Bars title="Other events" rows={events.filter((r) => !r.label.startsWith('panel:'))} both unit="views" counted="Times" empty="No other events in this period." />
+            </div>
+          </>
         )
       } else if (view.tab === 'audience') {
         const [spots, countries, cities, devices, browsers, systems, widths, languages, zones] = await Promise.all([
@@ -261,34 +389,42 @@ export function registerAnalytics(admin: Hono<any>, { members }: { members: Memb
           </>
         )
       } else {
-        const rows = await visitorRows(db, filter, view.q)
+        const [rows, spots] = await Promise.all([visitorRows(db, filter, view.q), places(db, filter)])
         body = (
           <>
+            <section class="panel">
+              <h2>Where visitors are</h2>
+              <WorldMap spots={spots} link={(p) => (p.city ? href(view, { q: p.city }) : undefined)} />
+              <p class="muted">One dot per city. Click a dot to list the visitors from there.</p>
+            </section>
             <form class="search" method="get" action="/admin/analytics">
               <input type="hidden" name="tab" value="visitors" />
               <input type="hidden" name="range" value={view.range} />
               <input type="hidden" name="scope" value={scopeValue(view.scope)} />
-              <input name="q" value={view.q} placeholder="City, country, IP address or label" aria-label="Search visitors" />
+              <input name="q" value={view.q} placeholder="IP address, label, city, country, referrer, page or member" aria-label="Search visitors" />
               <button class="button small" type="submit">Search</button>
             </form>
             <div class="scroll">
               <table>
-                <thead><tr><th>Visitor</th><th>Place</th><th>Device</th><th>Events</th><th>Last seen</th></tr></thead>
+                <thead><tr><th>Visitor</th><th>Place</th><th>Device</th><th>Visits</th><th>Views</th><th>First seen</th><th>Last seen</th></tr></thead>
                 <tbody>
                   {rows.map((v) => (
                     <tr>
                       <td><a href={`/admin/analytics/visitors/${v.id}`}><b>{v.label ?? v.ip ?? v.id}</b></a>{v.label && <span class="slug">{v.ip}</span>}</td>
                       <td>{[v.city, v.country].filter(Boolean).join(', ') || 'Unknown'}</td>
                       <td>{[v.device, v.browser, v.os].filter(Boolean).join(' · ')}</td>
+                      <td>{number(v.visits)}</td>
                       <td>{number(v.events)}</td>
+                      <td>{when(iso(v.first_ts))}</td>
                       <td>{when(iso(v.last_ts))}</td>
                     </tr>
                   ))}
-                  {!rows.length && <tr><td colspan={5} class="muted">No visitors match.</td></tr>}
+                  {!rows.length && <tr><td colspan={7} class="muted">No visitors match.</td></tr>}
                 </tbody>
               </table>
             </div>
-            {rows.length === 100 && <p class="muted">Showing the 100 most recent.</p>}
+            {view.q && <p><a href={href(view, { q: '' })}>Clear search</a></p>}
+            {rows.length === 200 && <p class="muted">Showing the 200 most recent.</p>}
           </>
         )
       }
@@ -335,8 +471,10 @@ export function registerAnalytics(admin: Hono<any>, { members }: { members: Memb
     if (!db) return off(c)
     const session = c.get('session')
     let found: Awaited<ReturnType<typeof visitorDetail>>
+    let pages: VisitorPage[] = []
     try {
       found = await visitorDetail(db, c.req.param('id'))
+      if (found) pages = await visitorPages(db, found.visitor.id)
     } catch (error) {
       return unreachable(c, error)
     }
@@ -349,12 +487,18 @@ export function registerAnalytics(admin: Hono<any>, { members }: { members: Memb
       <Layout title={v.label ?? 'Visitor'} session={session} current="analytics">
         <p><a href="/admin/analytics?tab=visitors">Back to visitors</a></p>
         {c.req.query('done') && <Notice kind="ok">Label saved.</Notice>}
-        <div class="cards">
-          <div class="card"><span class="label">IP address</span><b class="small">{v.ip ?? 'Unknown'}</b><span class="sub">id {v.id}</span></div>
-          <div class="card"><span class="label">Place</span><b class="small">{[v.city, v.region, v.country].filter(Boolean).join(', ') || 'Unknown'}</b><span class="sub">{v.tz ?? ''}</span></div>
-          <div class="card"><span class="label">Device</span><b class="small">{[v.device, v.browser, v.os].filter(Boolean).join(' · ') || 'Unknown'}</b><span class="sub">{[v.width ? `${v.width} px wide` : '', v.lang].filter(Boolean).join(' · ')}</span></div>
-          <div class="card"><span class="label">First seen</span><b class="small">{when(iso(v.first_ts))}</b><span class="sub">last {when(iso(v.last_ts))}</span></div>
-        </div>
+        <dl class="facts">
+          <div><dt>IP address</dt><dd>{v.ip ?? 'Unknown'}</dd></div>
+          <div><dt>Place</dt><dd>{[v.city, v.region, v.country].filter(Boolean).join(', ') || 'Unknown'}</dd></div>
+          <div><dt>Device</dt><dd>{[v.device, v.browser, v.os].filter(Boolean).join(' · ') || 'Unknown'}</dd></div>
+          <div><dt>Screen width</dt><dd>{v.width ? `${v.width} px` : 'Unknown'}</dd></div>
+          <div><dt>Language</dt><dd>{v.lang ?? 'Unknown'}</dd></div>
+          <div><dt>Time zone</dt><dd>{v.tz ?? 'Unknown'}</dd></div>
+          <div><dt>First seen</dt><dd>{when(iso(v.first_ts))}</dd></div>
+          <div><dt>Last seen</dt><dd>{when(iso(v.last_ts))}</dd></div>
+          <div><dt>Page views</dt><dd>{number(pages.reduce((sum, p) => sum + p.views, 0))}</dd></div>
+          <div><dt>Visitor id</dt><dd>{v.id}</dd></div>
+        </dl>
         {v.ip && (
           <form class="panel" method="post" action="/admin/analytics/label">
             <input type="hidden" name="csrf" value={session.csrf} />
@@ -365,17 +509,38 @@ export function registerAnalytics(admin: Hono<any>, { members }: { members: Memb
           </form>
         )}
         <section class="panel"><h2>Location</h2><WorldMap spots={spot} /></section>
-        <h2>Timeline</h2>
-        <ol class="runs timeline">
-          {events.map((e) => (
-            <li>
-              <span class="mono">{when(iso(e.ts))}</span>
-              <span>{describe(e, names)}</span>
-              {(e.ref_host || e.tag) && <span class="muted">{[e.ref_host && `from ${e.ref_host}`, e.tag && `tag ${e.tag}`].filter(Boolean).join(' · ')}</span>}
-            </li>
-          ))}
-          {!events.length && <li class="muted">No events kept for this visitor.</li>}
-        </ol>
+        <h2>Pages they opened</h2>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>Page</th><th>Views</th><th>Time</th></tr></thead>
+            <tbody>
+              {pages.map((p) => (
+                <tr>
+                  <td><b>{p.member ? `${names.get(p.member) ?? p.member}'s site` : 'mount-tam.com'}</b><span class="slug">{p.path ?? 'page not known'}</span></td>
+                  <td>{number(p.views)}</td>
+                  <td>{p.ms ? duration(p.ms) : 'No data'}</td>
+                </tr>
+              ))}
+              {!pages.length && <tr><td colspan={3} class="muted">No page views kept for this visitor.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        <h2>Everything they did</h2>
+        {byDay(events).map(([day, list]) => (
+          <section>
+            <h3 class="mono day">{day}</h3>
+            <ol class="runs timeline">
+              {list.map((e) => (
+                <li>
+                  <span class="mono">{CLOCK.format(e.ts)}</span>
+                  <span>{describe(e, names)}</span>
+                  {(e.ref_host || e.tag) && <span class="muted">{[e.ref_host && `from ${e.ref_host}`, e.tag && `tag ${e.tag}`].filter(Boolean).join(' · ')}</span>}
+                </li>
+              ))}
+            </ol>
+          </section>
+        ))}
+        {!events.length && <p class="muted">No events kept for this visitor.</p>}
         {events.length === 300 && <p class="muted">Showing the 300 most recent events.</p>}
       </Layout>,
     )

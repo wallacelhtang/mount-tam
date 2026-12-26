@@ -1,7 +1,7 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from '../index'
 import { SESSION_COOKIE, sealSession } from '../admin/session'
-import { breakdown, daily, places, rangeStart, ringRows, setLabel, sourceCategory, totals, visitorDetail, visitorRows, type Filter } from '../analytics/queries'
+import { actionRows, breakdown, daily, landings, places, reading, visitorPages, rangeStart, ringRows, setLabel, sourceCategory, totals, visitorDetail, visitorRows, type Filter } from '../analytics/queries'
 import { record, resetPause, visitorId, type EventInput, type Who } from '../analytics/store'
 import { fakeD1 } from './fake-d1'
 
@@ -83,6 +83,37 @@ describe('analytics queries', () => {
     expect(await visitorDetail(db, 'nobody')).toBeNull()
   })
 
+  it('finds landing pages, referring pages, reading time and actions', async () => {
+    const db = await seeded()
+    await record(db, { kind: 'event', name: 'panel:members', path: '/' }, ben, { now: NOW - HOUR })
+    // Ana has two visits (a search, then a tagged link); Ben has one.
+    expect(await landings(db, site(0))).toEqual([{ label: '/', views: 3, visitors: 2 }])
+    expect((await breakdown(db, site(0), 'refpage')).map((r) => r.label).sort()).toEqual(['https://www.google.com/', 'https://x.com/someone'])
+    // The same view reported twice counts once, at its longest.
+    expect(await reading(db, 0)).toEqual([{ label: '/', views: 4, timed: 1, ms: 40_000, reads: 1 }])
+    // A view from before the period brings neither itself nor its time into it.
+    expect(await reading(db, NOW - 2.82 * HOUR)).toEqual([{ label: '/', views: 1, timed: 0, ms: 0, reads: 0 }])
+    // Ranked by views when asked, and the same path on two members' sites stays two pages.
+    await record(db, { kind: 'widget', member: 'bob', path: '/' }, ben, { now: NOW - HOUR })
+    expect((await breakdown(db, { scope: { type: 'members' }, since: 0 }, 'member', 5, 'views')).map((r) => [r.label, r.views])).toEqual([['bob', 2], ['alice', 1]])
+    expect((await breakdown(db, { scope: { type: 'members' }, since: 0 }, 'memberpage', 5, 'views')).map((r) => r.label).sort()).toEqual(['alice/', 'bob/', 'bob/posts/hi'])
+    expect(await actionRows(db, 'event', 0)).toEqual([{ label: 'panel:members', views: 1, visitors: 1 }])
+    expect((await actionRows(db, 'click', 0)).map((r) => [r.label, r.views])).toEqual([['next', 1], ['random', 1]])
+    expect(await actionRows(db, 'click', NOW)).toEqual([])
+  })
+
+  it('counts a visitor\'s visits and lists the pages they opened', async () => {
+    const db = await seeded()
+    const rows = await visitorRows(db, site(0))
+    expect(rows.map((v) => [v.ip, v.visits, v.events])).toEqual([[ben.ip, 1, 1], [ana.ip, 2, 3]])
+    expect((await visitorRows(db, site(0), 'google')).map((v) => v.ip)).toEqual([ana.ip])
+    expect((await visitorRows(db, site(0), 'x.com')).map((v) => v.ip)).toEqual([ben.ip])
+    expect(await visitorPages(db, await visitorId(ana.ip, ana.ua))).toEqual([
+      { member: null, path: '/', views: 3, ms: 40_000 },
+      { member: 'alice', path: '/', views: 1, ms: null },
+    ])
+  })
+
   it('sorts referring sites into kinds', () => {
     expect(['Direct', 'google.com', 'duckduckgo.com', 'x.com', 'news.ycombinator.com', 'alice.test'].map(sourceCategory)).toEqual(['Direct', 'Search', 'Search', 'Social', 'Social', 'Other'])
   })
@@ -115,7 +146,7 @@ describe('admin analytics screens', () => {
 
   it('renders every tab, for the ring and for one member', async () => {
     const env = { ...base, DB: await seeded() }
-    for (const tab of ['overview', 'sources', 'audience', 'ring', 'visitors']) {
+    for (const tab of ['overview', 'content', 'sources', 'audience', 'engagement', 'interactions', 'ring', 'visitors']) {
       for (const scope of ['', 'members', 'bob']) {
         const res = await get(`/admin/analytics?tab=${tab}&range=all&scope=${scope}`, env)
         expect(res.status, `${tab} ${scope}`).toBe(200)
@@ -128,6 +159,18 @@ describe('admin analytics screens', () => {
     expect(member).toContain('Waterloo, CA: 1 visitor')
     expect(member).not.toContain('San Francisco, US')
     expect(await (await get('/admin/analytics?tab=ring&range=all', env)).text()).toContain('scope=bob')
+    const sources = await (await get('/admin/analytics?tab=sources&range=all', env)).text()
+    for (const title of ['Referring pages', 'Landing pages', 'Make a tagged link']) expect(sources).toContain(title)
+    expect(await (await get('/admin/analytics?tab=engagement&range=all', env)).text()).toContain('<td>100%</td><td>40s</td>')
+    expect(await (await get('/admin/analytics?tab=interactions&range=all', env)).text()).toContain('Next member')
+    const visitors = await (await get('/admin/analytics?tab=visitors&range=all', env)).text()
+    expect(visitors).toContain('href="/admin/analytics?tab=visitors&amp;range=all&amp;q=Waterloo"')
+    // The home screen also asks GitHub for the last health run; that being unreachable must not hide the summary.
+    vi.stubGlobal('fetch', async () => { throw new Error('offline') })
+    const home = await (await get('/admin', env)).text()
+    expect(home).toContain('Visitors to mount-tam.com')
+    expect(await (await get('/admin', base)).text()).not.toContain('Visitors to mount-tam.com')
+    vi.unstubAllGlobals()
     expect(await (await get('/admin/analytics?tab=nonsense&range=nope&scope=%27--', env)).status).toBe(200)
   })
 
@@ -145,6 +188,8 @@ describe('admin analytics screens', () => {
     const page = await (await get(`/admin/analytics/visitors/${id}`, env)).text()
     expect(page).toContain('198.51.100.9')
     expect(page).toContain('Clicked next from Alice to Bob')
+    expect(page).toContain('Pages they opened')
+    expect(page).toContain('Thursday, December 24, 2026')
     expect(page).toContain('Viewed Bob&#39;s site (/posts/hi)')
     expect((await get('/admin/analytics/visitors/unknown', env)).status).toBe(404)
 

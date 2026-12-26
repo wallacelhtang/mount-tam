@@ -40,12 +40,11 @@ export async function totals(db: D1Database, filter: Filter): Promise<Totals> {
   const w = where(filter)
   const [counts, visits, bots, active] = await Promise.all([
     all<{ views: number; visitors: number }>(db, `SELECT COUNT(*) AS views, COUNT(DISTINCT e.visitor) AS visitors FROM events e WHERE ${w.sql}`, w.params),
-    // A visit starts with a visitor's first view, after 30 idle minutes, or on arrival from another site or a tagged link.
     all<{ visits: number }>(
       db,
       `SELECT COUNT(*) AS visits FROM (
          SELECT e.ts, e.ref_host, e.tag, LAG(e.ts) OVER (PARTITION BY e.visitor ORDER BY e.ts) AS prev FROM events e WHERE ${w.sql}
-       ) WHERE prev IS NULL OR ts - prev > 1800000 OR ref_host IS NOT NULL OR tag IS NOT NULL`,
+       ) WHERE ${NEW_VISIT}`,
       w.params,
     ),
     all<{ bots: number | null }>(db, 'SELECT SUM(count) AS bots FROM bots WHERE day >= ?', [dayOf(filter.since)]),
@@ -55,6 +54,9 @@ export async function totals(db: D1Database, filter: Filter): Promise<Totals> {
   ])
   return { views: counts[0]?.views ?? 0, visitors: counts[0]?.visitors ?? 0, visits: visits[0]?.visits ?? 0, bots: bots[0]?.bots ?? 0, activeMs: active[0]?.active ?? null }
 }
+
+/** A visit starts with a visitor's first view, after 30 idle minutes, or on arrival from another site or a tagged link. */
+const NEW_VISIT = 'prev IS NULL OR ts - prev > 1800000 OR ref_host IS NOT NULL OR tag IS NOT NULL'
 
 export interface DayRow {
   day: string
@@ -77,8 +79,11 @@ export interface Row {
 const DIMENSIONS = {
   source: { expr: `COALESCE(e.ref_host, 'Direct')`, extra: '' },
   tag: { expr: 'e.tag', extra: 'AND e.tag IS NOT NULL' },
+  refpage: { expr: 'e.ref_url', extra: 'AND e.ref_url IS NOT NULL' },
   page: { expr: `COALESCE(e.path, 'Page not known (iframe widget)')`, extra: '' },
   member: { expr: 'e.member', extra: 'AND e.member IS NOT NULL' },
+  // Pages across every member's site: the same path on two sites is two pages.
+  memberpage: { expr: `e.member || COALESCE(e.path, ' (page not known)')`, extra: 'AND e.member IS NOT NULL' },
   country: { expr: `COALESCE(v.country, 'Unknown')`, extra: '' },
   city: { expr: `v.city || ', ' || COALESCE(v.country, '')`, extra: 'AND v.city IS NOT NULL' },
   device: { expr: `COALESCE(v.device, 'Unknown')`, extra: '' },
@@ -93,16 +98,84 @@ const DIMENSIONS = {
 } as const
 export type Dimension = keyof typeof DIMENSIONS
 
-export async function breakdown(db: D1Database, filter: Filter, dimension: Dimension, limit = 12): Promise<Row[]> {
+/** `by` is the count the rows are ranked on; pass 'views' where views are what is shown. */
+export async function breakdown(db: D1Database, filter: Filter, dimension: Dimension, limit = 12, by: 'visitors' | 'views' = 'visitors'): Promise<Row[]> {
   const w = where(filter)
   const { expr, extra } = DIMENSIONS[dimension]
   return all<Row>(
     db,
     `SELECT ${expr} AS label, COUNT(*) AS views, COUNT(DISTINCT e.visitor) AS visitors
      FROM events e JOIN visitors v ON v.id = e.visitor WHERE ${w.sql} ${extra}
-     GROUP BY label ORDER BY visitors DESC, views DESC, label LIMIT ?`,
+     GROUP BY label ORDER BY ${by === 'views' ? 'views DESC, visitors DESC' : 'visitors DESC, views DESC'}, label LIMIT ?`,
     [...w.params, limit],
   )
+}
+
+/** The page each visit started on; `views` counts visits. */
+export async function landings(db: D1Database, filter: Filter, limit = 50): Promise<Row[]> {
+  const w = where(filter)
+  const page = DIMENSIONS[filter.scope.type === 'members' ? 'memberpage' : 'page'].expr
+  return all<Row>(
+    db,
+    `SELECT label, COUNT(*) AS views, COUNT(DISTINCT visitor) AS visitors FROM (
+       SELECT ${page} AS label, e.visitor AS visitor, e.ts AS ts, e.ref_host AS ref_host, e.tag AS tag,
+         LAG(e.ts) OVER (PARTITION BY e.visitor ORDER BY e.ts) AS prev
+       FROM events e WHERE ${w.sql}
+     ) WHERE ${NEW_VISIT} GROUP BY label ORDER BY views DESC, label LIMIT ?`,
+    [...w.params, limit],
+  )
+}
+
+/** Things done on the ring's own pages or through the widget: 'event' rows are panel opens, 'click' rows are ring links. */
+export const actionRows = (db: D1Database, kind: 'event' | 'click', since: number) =>
+  all<Row>(db, `SELECT name AS label, COUNT(*) AS views, COUNT(DISTINCT visitor) AS visitors FROM events WHERE kind = ? AND ts >= ? AND name IS NOT NULL GROUP BY name ORDER BY views DESC, name LIMIT 100`, [kind, since])
+
+export interface ReadRow {
+  label: string
+  views: number
+  /** Views that reported how long they were open. */
+  timed: number
+  ms: number
+  /** Timed views that stayed visible for 30 seconds or more. */
+  reads: number
+}
+
+/** How long the ring's own pages were looked at, page by page. */
+export const reading = (db: D1Database, since: number) =>
+  all<ReadRow>(
+    db,
+    `SELECT p.label AS label, p.views AS views, COALESCE(t.timed, 0) AS timed, COALESCE(t.ms, 0) AS ms, COALESCE(t.reads, 0) AS reads
+     FROM (SELECT COALESCE(path, '/') AS label, COUNT(*) AS views FROM events WHERE kind = 'view' AND ts >= ? GROUP BY label) p
+     LEFT JOIN (
+       SELECT label, COUNT(*) AS timed, SUM(longest) AS ms, SUM(CASE WHEN longest >= 30000 THEN 1 ELSE 0 END) AS reads
+       FROM (
+         SELECT COALESCE(MAX(l.path), '/') AS label, MAX(l.active_ms) AS longest FROM events l
+         WHERE l.kind = 'leave' AND l.ts >= ?
+           -- A tab opened before the period reports its time inside it; without its view it would be a read with no view.
+           AND EXISTS (SELECT 1 FROM events o WHERE o.kind = 'view' AND o.visitor = l.visitor AND o.ts >= ? AND o.ts <= l.ts AND COALESCE(o.path, '/') = COALESCE(l.path, '/'))
+         GROUP BY l.visitor, COALESCE(l.name, l.id)
+       )
+       GROUP BY label
+     ) t ON t.label = p.label
+     ORDER BY p.views DESC, p.label LIMIT 50`,
+    [since, since, since],
+  )
+
+export interface VisitorPage {
+  member: string | null
+  path: string | null
+  views: number
+  ms: number | null
+}
+
+/** Every page one visitor opened, on the ring and on members' sites, with the time spent where it was measured. */
+export async function visitorPages(db: D1Database, id: string): Promise<VisitorPage[]> {
+  const [pages, times] = await Promise.all([
+    all<{ member: string | null; path: string | null; views: number }>(db, `SELECT CASE WHEN kind = 'widget' THEN member END AS member, path, COUNT(*) AS views FROM events WHERE visitor = ? AND kind IN ('view', 'widget') GROUP BY 1, 2 ORDER BY views DESC LIMIT 50`, [id]),
+    all<{ path: string; ms: number }>(db, `SELECT path, SUM(longest) AS ms FROM (SELECT COALESCE(MAX(path), '/') AS path, MAX(active_ms) AS longest FROM events WHERE visitor = ? AND kind = 'leave' GROUP BY COALESCE(name, id)) GROUP BY path`, [id]),
+  ])
+  const spent = new Map(times.map((t) => [t.path, t.ms]))
+  return pages.map((p) => ({ ...p, ms: p.member === null ? (spent.get(p.path ?? '/') ?? null) : null }))
 }
 
 export const botRows = (db: D1Database, since: number) =>
@@ -166,19 +239,26 @@ export interface VisitorRow {
   os: string | null
   first_ts: number
   last_ts: number
+  /** Page views in the period (widget views when a member is chosen). */
   events: number
+  visits: number
 }
 
-export async function visitorRows(db: D1Database, filter: Filter, search = '', limit = 100): Promise<VisitorRow[]> {
+export async function visitorRows(db: D1Database, filter: Filter, search = '', limit = 200): Promise<VisitorRow[]> {
   const w = where(filter)
   const like = `%${search.replace(/[%_]/g, '')}%`
+  // Search also looks through everything the visitor did: where they came from, the pages and the members' sites.
+  const matches = `AND (v.city LIKE ? OR v.country LIKE ? OR v.ip LIKE ? OR l.label LIKE ? OR v.id LIKE ?
+    OR EXISTS (SELECT 1 FROM events x WHERE x.visitor = v.id AND (x.ref_host LIKE ? OR x.tag LIKE ? OR x.path LIKE ? OR x.member LIKE ?)))`
   return all<VisitorRow>(
     db,
-    `SELECT v.id, v.ip, l.label, v.city, v.country, v.device, v.browser, v.os, v.first_ts, v.last_ts, COUNT(*) AS events
-     FROM events e JOIN visitors v ON v.id = e.visitor LEFT JOIN labels l ON l.ip = v.ip
-     WHERE ${w.sql} ${search ? 'AND (v.city LIKE ? OR v.country LIKE ? OR v.ip LIKE ? OR l.label LIKE ? OR v.id LIKE ?)' : ''}
+    `SELECT v.id, v.ip, l.label, v.city, v.country, v.device, v.browser, v.os, v.first_ts, v.last_ts, COUNT(*) AS events,
+       SUM(CASE WHEN ${NEW_VISIT} THEN 1 ELSE 0 END) AS visits
+     FROM (SELECT e.visitor, e.ts, e.ref_host, e.tag, LAG(e.ts) OVER (PARTITION BY e.visitor ORDER BY e.ts) AS prev FROM events e WHERE ${w.sql}) e
+     JOIN visitors v ON v.id = e.visitor LEFT JOIN labels l ON l.ip = v.ip
+     WHERE 1 = 1 ${search ? matches : ''}
      GROUP BY v.id ORDER BY MAX(e.ts) DESC LIMIT ?`,
-    [...w.params, ...(search ? [like, like, like, like, like] : []), limit],
+    [...w.params, ...(search ? Array<string>(9).fill(like) : []), limit],
   )
 }
 
