@@ -39,6 +39,8 @@ const DEFAULT_REPO = 'wallacelhtang/mount-tam'
 const SCOPE = 'public_repo'
 // A Worker on the free plan may make 50 outgoing requests per page.
 const LIVE_CHECK_LIMIT = 40
+// A Worker request may make 50 outgoing requests; a few are kept for GitHub.
+const LIVE_REQUEST_BUDGET = 45
 
 const repoOf = (c: Ctx) => c.env.GITHUB_REPO || DEFAULT_REPO
 const isSecure = (c: Ctx) => new URL(c.req.url).protocol === 'https:'
@@ -243,7 +245,14 @@ export function createAdmin(data: AdminData) {
       // Failing members first, so they are always inside the limit.
       const order = [...failed.map((f) => f.member), ...alive].slice(0, LIVE_CHECK_LIMIT)
       const origin = c.env.RING_ORIGIN?.trim() || undefined
-      const results = await Promise.all(order.map((m) => checkMemberHealth(m, fetch, origin)))
+      // Every home page is read; scripts share whatever requests are left.
+      const pages = new Set(order.map((m) => m.url))
+      let spare = LIVE_REQUEST_BUDGET - order.length
+      const budgeted = ((input: RequestInfo | URL, init?: RequestInit) => {
+        if (!pages.has(String(input)) && spare-- <= 0) throw new Error('out of requests')
+        return fetch(input, init)
+      }) as typeof fetch
+      const results = await Promise.all(order.map((m) => checkMemberHealth(m, budgeted, origin)))
       order.forEach((m, i) => live.set(m.slug, results[i]))
     }
 

@@ -69,7 +69,7 @@ Anyone can join. It takes one file and one pull request — [create a pull reque
 | `/embed.js` | Lightweight Shadow DOM script widget |
 | `/api/collect` | Where the ring's pages and the script widget report page views |
 
-An automated daily GitHub Action (`.github/workflows/healthcheck.yml`) runs `npm run healthcheck` to verify each member's site is reachable and embeds the webring. Sites that fail are recorded in `health.json`, temporarily excluded from the live ring and `/random`, and listed under "Healthcheck failures" in the Members directory until they pass again.
+An automated daily GitHub Action (`.github/workflows/healthcheck.yml`) runs `npm run healthcheck` to verify each member's site is reachable and embeds the webring. The embed is looked for in the home page's HTML and, for sites that add it with JavaScript, in the page's own script files. Sites that fail are recorded in `health.json`, temporarily excluded from the live ring and `/random`, and listed under "Healthcheck failures" in the Members directory until they pass again.
 
 It's a [Hono](https://hono.dev) app on Cloudflare Workers. The files in `members/` are checked and bundled into the Worker at build time, so the ring itself needs no database: merging a pull request and deploying is the whole update. (Visitor statistics are the one thing kept in a database; the ring keeps working without it.) The hiker count lives in `ring.json`, and the page's words and the script widget's defaults live in `content.json`. `npm run build` checks `content.json` and writes the widget defaults into `public/embed.js`, so commit both when you change them by hand.
 
