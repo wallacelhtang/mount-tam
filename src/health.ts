@@ -37,6 +37,8 @@ export function hasWebringEmbed(html: string, slug: string, ringOrigin?: string)
 const MAX_BODY_BYTES = 512 * 1024
 const MAX_SCRIPT_BYTES = 2 * 1024 * 1024
 const MAX_SCRIPTS = 6
+/** The HTML has no embed and some of the site's scripts could not be read. */
+export const SCRIPTS_UNREAD = 'embed not in the HTML; scripts not fully read'
 
 /** The page's own script files, for sites that add the widget with JavaScript. */
 export function siteScripts(html: string, pageUrl: string): string[] {
@@ -47,16 +49,28 @@ export function siteScripts(html: string, pageUrl: string): string[] {
   } catch {
     return urls
   }
-  for (const [tag] of html.matchAll(/<(?:script|link)\b[^>]*>/gi)) {
+  const live = html.replace(/<!--[\s\S]*?-->/g, '')
+  const attr = (tag: string, name: string) => {
+    const m = tag.match(new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i'))
+    return (m?.[1] ?? m?.[2] ?? m?.[3])?.replace(/&amp;/gi, '&').trim()
+  }
+  const baseTag = live.match(/<base\b[^>]*>/i)?.[0]
+  const baseHref = baseTag && attr(baseTag, 'href')
+  let base = page
+  if (baseHref) {
+    try {
+      base = new URL(baseHref, page)
+    } catch {
+      // Keep the page's own address.
+    }
+  }
+  for (const [tag] of live.matchAll(/<(?:script|link)\b[^>]*>/gi)) {
     const isScript = /^<script/i.test(tag)
-    if (!isScript && !/\brel\s*=\s*["']?modulepreload/i.test(tag)) continue
-    const src = tag.match(
-      new RegExp(`\\b${isScript ? 'src' : 'href'}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i'),
-    )
-    const value = src?.[1] ?? src?.[2] ?? src?.[3]
+    if (!isScript && !/^modulepreload$/i.test(attr(tag, 'rel') ?? '')) continue
+    const value = attr(tag, isScript ? 'src' : 'href')
     if (!value) continue
     try {
-      const url = new URL(value, page)
+      const url = new URL(value, base)
       if (url.origin === page.origin && !urls.includes(url.href)) urls.push(url.href)
     } catch {
       // Not a usable address.
@@ -106,6 +120,7 @@ export async function checkMemberHealth(
   member: Member,
   fetchFn: typeof fetch = fetch,
   ringOrigin?: string,
+  maxScripts: number = MAX_SCRIPTS,
 ): Promise<string | null> {
   try {
     const res = await fetchFn(member.url, {
@@ -116,21 +131,26 @@ export async function checkMemberHealth(
     if (!res.ok) return `HTTP ${res.status}`
     const html = await readCappedText(res)
     if (hasWebringEmbed(html, member.slug, ringOrigin)) return null
-    for (const src of siteScripts(html, res.url || member.url)) {
+    const scripts = siteScripts(html, res.url || member.url)
+    let unread = Math.max(0, scripts.length - Math.max(0, maxScripts))
+    for (const src of scripts.slice(0, Math.max(0, maxScripts))) {
       try {
         const script = await fetchFn(src, {
           redirect: 'follow',
           headers: { 'user-agent': 'mount-tam-webring-healthcheck' },
           signal: AbortSignal.timeout(10000),
         })
-        if (!script.ok) continue
+        if (!script.ok) {
+          unread++
+          continue
+        }
         const js = await readCappedText(script, MAX_SCRIPT_BYTES)
         if (scriptHasWebringEmbed(js, member.slug, ringOrigin)) return null
       } catch {
-        // A script that fails to load is not proof either way.
+        unread++
       }
     }
-    return 'embed missing from site'
+    return unread ? SCRIPTS_UNREAD : 'embed missing from site'
   } catch {
     return 'site unreachable'
   }

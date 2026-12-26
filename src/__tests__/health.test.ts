@@ -81,6 +81,19 @@ describe('sites that add the widget with JavaScript', () => {
     expect(scriptHasWebringEmbed('x="<div data-webring=\'mount-tam\' data-member=\'jane-doe\'></div>"', 'jane-doe')).toBe(true)
   })
 
+  it('skips commented-out tags and data-src, and follows <base> and &amp;', () => {
+    const html =
+      '<base href="/app/"><!-- <script src="/old.js"></script> -->' +
+      '<script data-src="/lazy.js" src="main.js?a=1&amp;b=2"></script>'
+    expect(siteScripts(html, 'https://jane.example/')).toEqual(['https://jane.example/app/main.js?a=1&b=2'])
+  })
+
+  it('says so when scripts were left unread', async () => {
+    const { asked, fetchFn } = site({ '/assets/index.js': bundle })
+    expect(await checkMemberHealth(jane, fetchFn, undefined, 0)).toBe('embed not in the HTML; scripts not fully read')
+    expect(asked).toEqual([jane.url])
+  })
+
   const site = (scripts: Record<string, string>) => {
     const asked: string[] = []
     const fetchFn = async (url: string) => {
