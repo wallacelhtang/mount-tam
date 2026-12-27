@@ -3,7 +3,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { checkMemberHealth, type HealthReport } from '../src/health'
+import { checkMemberHealthWithRetries, type HealthReport } from '../src/health'
 import type { Member } from '../src/members'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -24,7 +24,7 @@ const ringOrigin = process.env.RING_ORIGIN?.trim() || undefined
 const results = await Promise.all(
   members.map(async (member) => ({
     slug: member.slug,
-    reason: await checkMemberHealth(member, fetch, ringOrigin),
+    reason: await checkMemberHealthWithRetries(member, fetch, ringOrigin),
   })),
 )
 

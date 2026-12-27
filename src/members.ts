@@ -92,10 +92,16 @@ export function memberProblems(slug: string, raw: unknown): string[] {
     }
   }
   if (m.embed !== undefined) problems.push(...embedProblems(m.embed))
-  if (m.joined !== undefined && (typeof m.joined !== 'string' || !DATE.test(m.joined) || Number.isNaN(Date.parse(m.joined)))) problems.push('"joined" must be a date like 2026-12-16.')
+  if (m.joined !== undefined && (typeof m.joined !== 'string' || !DATE.test(m.joined) || !isRealDate(m.joined))) problems.push('"joined" must be a date like 2026-12-16.')
   if (m.placeholder !== undefined && typeof m.placeholder !== 'boolean') problems.push('"placeholder" must be true or false.')
   if (m.paused !== undefined && typeof m.paused !== 'boolean') problems.push('"paused" must be true or false.')
   return problems
+}
+
+/** False for dates the calendar does not have, like 2026-02-31, which Date.parse quietly rolls over. */
+function isRealDate(day: string): boolean {
+  const date = new Date(`${day}T00:00:00Z`)
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === day
 }
 
 export function isHttpsUrl(url: string): boolean {

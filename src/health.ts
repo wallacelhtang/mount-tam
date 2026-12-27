@@ -154,6 +154,27 @@ export async function checkMemberHealth(
   }
 }
 
+/**
+ * Checks a member again after a short wait when the first try fails, so one slow or dropped
+ * response does not take a working site out of the ring until the next daily check.
+ */
+export async function checkMemberHealthWithRetries(
+  member: Member,
+  fetchFn: typeof fetch = fetch,
+  ringOrigin?: string,
+  options: { attempts?: number; waitMs?: number } = {},
+): Promise<string | null> {
+  const attempts = options.attempts ?? 3
+  const waitMs = options.waitMs ?? 5000
+  let reason: string | null = null
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    if (attempt && waitMs) await new Promise((resolve) => setTimeout(resolve, waitMs))
+    reason = await checkMemberHealth(member, fetchFn, ringOrigin)
+    if (!reason) return null
+  }
+  return reason
+}
+
 /** Splits members into healthy (alive) members and failed members with reasons. */
 export function partitionByHealth(
   members: Member[],
