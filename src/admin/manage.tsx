@@ -48,8 +48,9 @@ const HINTS: Partial<Record<(typeof EDITABLE)[number], string>> = {
   linkedin: 'https://www.linkedin.com/in/handle',
 }
 // A page may make 50 outgoing requests on the free plan. Each join request costs four (its files,
-// its member file, its checks and its home page); the rest are shared for reading sites' scripts.
-const REQUEST_LIMIT = 10
+// its member file, its checks and its home page); the rest are shared for redirects and for
+// reading sites' scripts. Eight leaves room for every home page to redirect once.
+const REQUEST_LIMIT = 8
 const PAGE_REQUEST_BUDGET = 45
 const DEFAULT_REJECTION = 'Thanks for wanting to join the Mount Tam Webring. I am not adding this site right now.'
 
@@ -354,10 +355,13 @@ export function registerManage(admin: Hono<any>, { repoOf, signedOutBy, failures
       let spare = PAGE_REQUEST_BUDGET - 2 - shown.length * 4
       const siteFetchFor = (): typeof fetch => {
         let homeRead = false
-        return ((input: RequestInfo | URL, init?: RequestInit) => {
+        return (async (input: RequestInfo | URL, init?: RequestInit) => {
           if (!homeRead) homeRead = true
           else if (spare-- <= 0) throw new Error('out of requests')
-          return fetch(input, init)
+          const res = await fetch(input, init)
+          // Cloudflare counts each hop of a redirect; the common case is one (apex to www).
+          if (res.redirected) spare--
+          return res
         }) as typeof fetch
       }
       const requests = await Promise.all(shown.flatMap((p, i) => (paths[i] ? [describe(c, p, paths[i]!, entries, siteFetchFor())] : [])))

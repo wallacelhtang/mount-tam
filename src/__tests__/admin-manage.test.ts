@@ -192,8 +192,24 @@ describe('admin join requests', () => {
     const res = await get('/admin/requests')
     expect(res.status).toBe(200)
     expect(calls.length).toBeLessThanOrEqual(50)
-    expect(calls.filter((c) => c.url === 'https://carol.test').length).toBe(10)
+    expect(calls.filter((c) => c.url === 'https://carol.test').length).toBe(8)
     expect(await res.text()).toContain('scripts not fully read')
+  })
+
+  it('counts a redirected home page against the script allowance', async () => {
+    const pulls = Array.from({ length: 10 }, (_, i) => ({ ...pull, number: 20 + i }))
+    const redirected = () => Object.defineProperty(new Response('<script src="/s0.js"></script>'), 'redirected', { value: true })
+    const { calls } = github({
+      ...routes(),
+      [`GET ${API}/repos/owner/ring/pulls?`]: () => json(pulls),
+      [`GET ${API}/repos/owner/ring/pulls/2`]: () => json([{ filename: 'members/carol.json', status: 'added' }]),
+      'GET https://carol.test': redirected,
+      'GET https://carol.test/s': () => new Response('// nothing here'),
+    })
+    expect((await get('/admin/requests')).status).toBe(200)
+    // Eight home pages each cost two requests, which leaves three for scripts.
+    expect(calls.filter((c) => c.url.startsWith('https://carol.test/s')).length).toBe(3)
+    expect(calls.length + 8).toBeLessThanOrEqual(50)
   })
 
   it('flags details the build would reject', async () => {
