@@ -179,6 +179,23 @@ describe('admin join requests', () => {
     expect(html).toContain('Fix a typo')
   })
 
+  it('keeps script reads within the page\'s request allowance', async () => {
+    const pulls = Array.from({ length: 10 }, (_, i) => ({ ...pull, number: 20 + i, head: { ...pull.head, sha: 'head-1' } }))
+    const scripts = Array.from({ length: 6 }, (_, i) => `<script src="/s${i}.js"></script>`).join('')
+    const { calls } = github({
+      ...routes(),
+      [`GET ${API}/repos/owner/ring/pulls?`]: () => json(pulls),
+      [`GET ${API}/repos/owner/ring/pulls/2`]: () => json([{ filename: 'members/carol.json', status: 'added' }]),
+      'GET https://carol.test': () => new Response(scripts),
+      'GET https://carol.test/s': () => new Response('// nothing here'),
+    })
+    const res = await get('/admin/requests')
+    expect(res.status).toBe(200)
+    expect(calls.length).toBeLessThanOrEqual(50)
+    expect(calls.filter((c) => c.url === 'https://carol.test').length).toBe(10)
+    expect(await res.text()).toContain('scripts not fully read')
+  })
+
   it('flags details the build would reject', async () => {
     github(routes({ name: 'Carol', url: 'https://alice.test' }))
     const html = await (await get('/admin/requests')).text()

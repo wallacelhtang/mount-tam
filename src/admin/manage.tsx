@@ -47,8 +47,10 @@ const HINTS: Partial<Record<(typeof EDITABLE)[number], string>> = {
   x: 'https://x.com/handle',
   linkedin: 'https://www.linkedin.com/in/handle',
 }
-// A page may make 50 outgoing requests on the free plan; each request costs up to four.
+// A page may make 50 outgoing requests on the free plan. Each join request costs four (its files,
+// its member file, its checks and its home page); the rest are shared for reading sites' scripts.
 const REQUEST_LIMIT = 10
+const PAGE_REQUEST_BUDGET = 45
 const DEFAULT_REJECTION = 'Thanks for wanting to join the Mount Tam Webring. I am not adding this site right now.'
 
 type Raw = Record<string, unknown>
@@ -326,7 +328,7 @@ export function registerManage(admin: Hono<any>, { repoOf, signedOutBy, failures
     return files.length === 1 && MEMBER_PATH.test(files[0].filename) && files[0].status !== 'removed' ? files[0].filename : null
   }
 
-  async function describe(c: Ctx, pull: Pull, path: string, entries: Entry[]): Promise<JoinRequest> {
+  async function describe(c: Ctx, pull: Pull, path: string, entries: Entry[], siteFetch: typeof fetch): Promise<JoinRequest> {
     const token = c.get('session').token
     const slug = MEMBER_PATH.exec(path)![1]
     const [file, checks] = await Promise.all([
@@ -336,7 +338,7 @@ export function registerManage(admin: Hono<any>, { repoOf, signedOutBy, failures
     const raw = file ? parse(file.text) : null
     const problems = raw ? problemsFor(slug, raw, entries) : ['The member file is missing or is not valid JSON.']
     const member = raw && !memberProblems(slug, raw).length ? ({ slug, ...raw } as unknown as Member) : null
-    const site = member ? await checkMemberHealth(member, fetch, c.env.RING_ORIGIN?.trim() || undefined) : 'not tested'
+    const site = member ? await checkMemberHealth(member, siteFetch, c.env.RING_ORIGIN?.trim() || undefined) : 'not tested'
     return { pull, slug, path, raw, problems, checks, site, existing: entries.some((e) => e.slug === slug) }
   }
 
@@ -348,7 +350,17 @@ export function registerManage(admin: Hono<any>, { repoOf, signedOutBy, failures
       const entries = toEntries(files)
       const shown = pulls.slice(0, REQUEST_LIMIT)
       const paths = await Promise.all(shown.map((p) => memberPathOf(session.token, repo, p.number)))
-      const requests = await Promise.all(shown.flatMap((p, i) => (paths[i] ? [describe(c, p, paths[i]!, entries)] : [])))
+      // The two lists above, then four per pull request; script reads beyond that would starve the GitHub calls.
+      let spare = PAGE_REQUEST_BUDGET - 2 - shown.length * 4
+      const siteFetchFor = (): typeof fetch => {
+        let homeRead = false
+        return ((input: RequestInfo | URL, init?: RequestInit) => {
+          if (!homeRead) homeRead = true
+          else if (spare-- <= 0) throw new Error('out of requests')
+          return fetch(input, init)
+        }) as typeof fetch
+      }
+      const requests = await Promise.all(shown.flatMap((p, i) => (paths[i] ? [describe(c, p, paths[i]!, entries, siteFetchFor())] : [])))
       const others = shown.filter((_, i) => !paths[i])
       const done = c.req.query('done')
       const failed = c.req.query('error')
