@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkMemberHealth, hasWebringEmbed, partitionByHealth, scriptHasWebringEmbed, siteScripts } from '../health'
+import { checkMemberHealth, checkMemberHealthWithRetries, hasWebringEmbed, partitionByHealth, scriptHasWebringEmbed, siteScripts } from '../health'
 import type { Member } from '../members'
 
 const jane: Member = { slug: 'jane-doe', name: 'Jane Doe', url: 'https://jane.com' }
@@ -117,6 +117,39 @@ describe('sites that add the widget with JavaScript', () => {
   it('still fails when no script mentions the ring', async () => {
     const { fetchFn } = site({ '/assets/main.js': 'boot()', '/assets/index.js': 'more()' })
     expect(await checkMemberHealth(jane, fetchFn)).toBe('embed missing from site')
+  })
+})
+
+describe('checkMemberHealthWithRetries', () => {
+  const member: Member = { slug: 'jane', name: 'Jane', url: 'https://jane.com' }
+  const good = () => new Response('<a href="https://mount-tam.com/next/jane">next</a>')
+
+  it('passes a site that fails once and then answers', async () => {
+    let calls = 0
+    const flaky = (async () => {
+      if (calls++ === 0) throw new Error('timeout')
+      return good()
+    }) as unknown as typeof fetch
+    expect(await checkMemberHealthWithRetries(member, flaky, undefined, { waitMs: 0 })).toBeNull()
+    expect(calls).toBe(2)
+  })
+
+  it('reports the last reason when every try fails, and does not retry a passing site', async () => {
+    let calls = 0
+    const down = (async () => {
+      calls++
+      return new Response('', { status: 503 })
+    }) as unknown as typeof fetch
+    expect(await checkMemberHealthWithRetries(member, down, undefined, { waitMs: 0 })).toBe('HTTP 503')
+    expect(calls).toBe(3)
+
+    calls = 0
+    const up = (async () => {
+      calls++
+      return good()
+    }) as unknown as typeof fetch
+    expect(await checkMemberHealthWithRetries(member, up, undefined, { waitMs: 0 })).toBeNull()
+    expect(calls).toBe(1)
   })
 })
 
