@@ -13,6 +13,8 @@ describe('memberProblems', () => {
     expect(memberProblems('jane', { name: 'Jane', url: 'javascript:alert(1)' })).toHaveLength(1)
     expect(memberProblems('jane', { name: 'Jane', url: 'https://jane.com', city: 'SF' })).toHaveLength(1)
     expect(memberProblems('jane', { name: 'Jane', url: 'https://jane.com', joined: '2026-12-110' })).toHaveLength(1)
+    expect(memberProblems('jane', { name: 'Jane', url: 'https://jane.com', joined: '2026-02-31' })).toHaveLength(1)
+    expect(memberProblems('jane', { name: 'Jane', url: 'https://jane.com', joined: '2028-02-29' })).toEqual([])
     expect(memberProblems('jane', [])).toHaveLength(1)
   })
   it('accepts valid social profile URLs and rejects invalid ones', () => {
