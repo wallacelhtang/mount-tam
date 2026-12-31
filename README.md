@@ -4,24 +4,15 @@ A small webring that loops around Mount Tam. It's a handful of personal sites li
 
 ## Join the ring
 
-Anyone can join. It takes one file and one pull request — [create a pull request in one click](https://github.com/wallacelhtang/mount-tam/new/main?filename=members/your-name.json&value=%7B%0A%20%20%22name%22%3A%20%22Your%20Name%22%2C%0A%20%20%22url%22%3A%20%22https%3A%2F%2Fyou.com%22%2C%0A%20%20%22from%22%3A%20%22City%2C%20State%20or%20Province%22%2C%0A%20%20%22instagram%22%3A%20%22https%3A%2F%2Finstagram.com%2Fyou%22%2C%0A%20%20%22x%22%3A%20%22https%3A%2F%2Fx.com%2Fyou%22%2C%0A%20%20%22linkedin%22%3A%20%22https%3A%2F%2Flinkedin.com%2Fin%2Fyou%22%0A%7D%0A) with a pre-filled template, or follow the steps below.
+You’re at the bottom of your site, somewhere near your name, a copyright date you may or may not remember to update, and a few small links. Put Mount Tam there.
 
-1. **Add the embed to your site**, usually in the footer. Replace `your-slug` with the name of your member file (step 2) and `THE-RING` with the ring's address:
+Joining takes three things: add the widget, add one file with your site’s details, and open a pull request for review. That’s it. [Open the pre-filled member file](https://github.com/wallacelhtang/mount-tam/new/main?filename=members/your-name.json&value=%7B%0A%20%20%22name%22%3A%20%22Your%20Name%22%2C%0A%20%20%22url%22%3A%20%22https%3A%2F%2Fyou.com%22%2C%0A%20%20%22from%22%3A%20%22City%2C%20State%20or%20Province%22%0A%7D%0A) if you want to skip ahead.
+
+1. **Add the widget to your site**, usually in the footer. Copy the iframe below, then replace `THE-RING` with the ring’s address and `your-slug` with your member filename. If your file is `wallace-tang.json`, your slug is `wallace-tang`.
 
    ```html
    <iframe src="https://THE-RING/embed/your-slug" title="Mount Tam Webring" width="100%" height="84" frameborder="0"></iframe>
    ```
-
-   Override colors per page with query parameters (`text_color`, `border_color`, `link_color`, `on_link_color`, `bg_color`), or set defaults in your member file's `embed` config below.
-
-   Prefer a lightweight script widget instead? `embed.js` still works too:
-
-   ```html
-   <div data-webring="mount-tam" data-member="your-slug"></div>
-   <script src="https://THE-RING/embed.js" defer></script>
-   ```
-
-   It renders Mount Tam between a ‹ previous and › next arrow; on hover or keyboard focus, fog rolls in and burns off while a striped sun rises behind the ridge. It is served from the ring, so design updates reach your site automatically. Style it with the CSS variables `--webring-size` (default `1rem`; the mountain is 2.5× that tall), `--webring-color`, `--webring-accent` (arrow hover color), and `--webring-fog` (defaults to your page background; set it on photo or gradient backgrounds). Plain links to `/prev/your-slug` and `/next/your-slug` also work.
 
 2. **Create your member file** at `members/your-slug.json` (lowercase letters, numbers and dashes):
 
@@ -29,33 +20,63 @@ Anyone can join. It takes one file and one pull request — [create a pull reque
    {
      "name": "Your Name",
      "url": "https://you.com",
-     "from": "City, State or Province",
-     "instagram": "https://instagram.com/you",
-     "x": "https://x.com/you",
-     "linkedin": "https://linkedin.com/in/you",
-     "embed": {
-       "colors": {
-         "border": "#c7b89c",
-         "text": "#1c3829",
-         "links": "#27536e",
-         "on_links": "#f6f0e3",
-         "background": "transparent"
-       },
-       "stylesheets": [
-         "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400&display=swap"
-       ],
-       "font_stack": "\"IBM Plex Mono\", monospace",
-       "font_size": "13px"
-     },
-     "joined": "2026-12-16"
+     "from": "City, State or Province"
    }
    ```
 
-   `name` and `url` (https) are required. `from` is your hometown (city, then state or province), shown in the Hometown column. `instagram`, `x` (accepts `x.com` or `twitter.com`), and `linkedin` are optional `https://` profile links shown as icons in the Members directory. `embed` is optional styling for `/embed/:slug`. `joined` is today's date; the live ring order shuffles automatically every UTC day.
+   Your name and `https://` website are the only required parts. Add `from` if you’d like your hometown to appear in the Members directory. Social links, colors and fonts can wait until you feel like fussing with them.
 
-3. **Open a pull request.** A check confirms the file is valid. Once it's merged you're on the map.
+**One important thing before you join:** the widget counts visits on every page where it appears, and there is no opt-out. [What the ring records](#what-the-ring-records) says exactly what the ring keeps and what it leaves alone. If your site has a privacy notice, mention the ring there too.
 
-**Before you join: the widget counts your visitors.** Every page of your site that shows the widget (either kind) reports the view to the ring, and there is no setting to turn that off. [What the ring records](#what-the-ring-records) lists exactly what is kept. If your site has a privacy notice, mention it there.
+3. **Open the pull request.** A check will complain if the file is shaped wrong. Once it passes and the change is merged, you’re on the map.
+
+### Make it yours
+
+The iframe can take page-level color overrides as query parameters: `text_color`, `border_color`, `link_color`, `on_link_color` and `bg_color`. You can also set defaults in your member file with the optional `embed` object below.
+
+<details>
+<summary>See a member file with every optional field</summary>
+
+```json
+{
+  "name": "Your Name",
+  "url": "https://you.com",
+  "from": "City, State or Province",
+  "instagram": "https://instagram.com/you",
+  "x": "https://x.com/you",
+  "linkedin": "https://linkedin.com/in/you",
+  "embed": {
+    "colors": {
+      "border": "#c7b89c",
+      "text": "#1c3829",
+      "links": "#27536e",
+      "on_links": "#f6f0e3",
+      "background": "transparent"
+    },
+    "stylesheets": [
+      "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400&display=swap"
+    ],
+    "font_stack": "\"IBM Plex Mono\", monospace",
+    "font_size": "13px"
+  },
+  "joined": "2026-12-16"
+}
+```
+
+`instagram`, `x` (either `x.com` or `twitter.com`) and `linkedin` are optional `https://` profile links shown in the Members directory. `embed` styles `/embed/:slug`. `joined` is the date you joined; the live ring order shuffles automatically every UTC day.
+
+</details>
+
+Prefer a lightweight script widget? `embed.js` still works too:
+
+```html
+<div data-webring="mount-tam" data-member="your-slug"></div>
+<script src="https://THE-RING/embed.js" defer></script>
+```
+
+It renders Mount Tam between a ‹ previous and › next arrow. On hover or keyboard focus, fog rolls in and burns off while a striped sun rises behind the ridge. The ring serves the widget, so design updates reach your site automatically.
+
+Style it with `--webring-size` (default `1rem`; the mountain is 2.5× that tall), `--webring-color`, `--webring-accent` (arrow hover color) and `--webring-fog` (your page background by default; set it on photo or gradient backgrounds). Plain links to `/prev/your-slug` and `/next/your-slug` also work.
 
 ## How it works
 
